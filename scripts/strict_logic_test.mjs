@@ -1,5 +1,5 @@
 
-import { calculatePositionFromTransactions, formatQuantity, formatNumber, normalizeNumberInput, formatCsvIDR, escapeCsvCell, calculateSafeGainPercent, formatUsdInput } from '../lib/utils.js';
+import { calculatePositionFromTransactions, formatQuantity, formatNumber, normalizeNumberInput, formatCsvIDR, escapeCsvCell, calculateSafeGainPercent, formatUsdInput, formatIdxLotAmount, safeGetStorage, safeSetStorage } from '../lib/utils.js';
 import assert from 'assert';
 
 console.log('\x1b[36m%s\x1b[0m', '🚀 STARTING STRICT LOGIC AUDIT (Using Actual Lib Code)');
@@ -216,6 +216,15 @@ runTest('Fractional Decimal Preservation & Dust % Guard', () => {
     assert.strictEqual(calculateSafeGainPercent(140, 0.000000175, { isUSD: true }), 0);
     // Genuine gain ($100 cost -> $150 profit = 150%) remains intact
     assert.strictEqual(calculateSafeGainPercent(150, 100, { isUSD: true }), 150);
+});
+
+// 15. Fractional IDX Lots, Safe Storage & O(N) State Deduplication
+runTest('Fractional IDX Lots & Safe Storage Guard', () => {
+    assert.strictEqual(formatIdxLotAmount(50), 0.5);
+    assert.strictEqual(formatIdxLotAmount(500), 5);
+    assert.strictEqual(formatIdxLotAmount(0), 0);
+    assert.strictEqual(safeGetStorage('nonexistent', 'fallback'), 'fallback');
+    assert.strictEqual(safeSetStorage('test', '1'), false); // window undefined in Node SSR
 });
 
 

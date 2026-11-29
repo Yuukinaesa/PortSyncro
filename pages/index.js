@@ -9,7 +9,7 @@ import { useRouter } from 'next/router';
 import { collection, addDoc, query, orderBy, getDocs, doc, serverTimestamp, updateDoc, where, onSnapshot, setDoc, deleteDoc, writeBatch, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { FiLogOut, FiCreditCard, FiSettings, FiCheck, FiEye, FiEyeOff, FiChevronDown, FiChevronUp, FiSearch, FiX } from 'react-icons/fi';
-import { calculatePortfolioValue, validateTransaction, isPriceDataAvailable, getRealPriceData, calculatePositionFromTransactions, formatIDR, formatUSD, validateIDXLots } from '../lib/utils';
+import { calculatePortfolioValue, validateTransaction, isPriceDataAvailable, getRealPriceData, calculatePositionFromTransactions, formatIDR, formatUSD, validateIDXLots, safeGetStorage, safeSetStorage } from '../lib/utils';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { fetchExchangeRate } from '../lib/fetchExchangeRate';
 import Modal from '../components/Modal';
@@ -331,37 +331,23 @@ export default function Home() {
 
 
   // Hide Balance State (Lifted from Portfolio)
-  const [hideBalance, setHideBalance] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('hideBalance');
-      return saved === 'true';
-    }
-    return false;
-  });
+  const [hideBalance, setHideBalance] = useState(() => safeGetStorage('hideBalance', 'false') === 'true');
 
   // Unified Collapsible Header & Navigation Bar State with LocalStorage Persistence
   const [isHeaderCollapsed, setIsHeaderCollapsed] = useState(false);
 
   // Restore saved header collapse preference on mount (SSR safe)
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('isHeaderCollapsed');
-      if (saved !== null) {
-        setIsHeaderCollapsed(saved === 'true');
-      }
-    } catch (e) {
-      // LocalStorage access may fail in private mode
+    const saved = safeGetStorage('isHeaderCollapsed', null);
+    if (saved !== null) {
+      setIsHeaderCollapsed(saved === 'true');
     }
   }, []);
 
   // Save preference handler
   const setHeaderCollapsedWithPersistence = useCallback((val) => {
     setIsHeaderCollapsed(val);
-    try {
-      localStorage.setItem('isHeaderCollapsed', String(val));
-    } catch (e) {
-      // Ignore storage errors
-    }
+    safeSetStorage('isHeaderCollapsed', String(val));
   }, []);
 
   // User Profile Dropdown Menu State (Mobile & Desktop)
@@ -418,7 +404,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('hideBalance', hideBalance);
+    safeSetStorage('hideBalance', hideBalance);
   }, [hideBalance]);
 
   // Prevent accidental close during operations
@@ -3074,8 +3060,17 @@ export default function Home() {
     restoreInProgressRef.current = true;
 
     try {
+      const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 10MB safety ceiling
+      if (typeof file?.size === 'number' && file.size > MAX_BACKUP_BYTES) {
+        throw new Error('Backup file too large (max 10MB)');
+      }
       const text = await file.text();
       const data = JSON.parse(text);
+      if (!data || typeof data !== 'object') {
+        throw new Error('Invalid backup format');
+      }
+
+      const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
       // FIX: Pre-seed prices from backup to support "Manual" assets or offline assets
       // This ensures that assets with prices that cannot be fetched from API 
@@ -3086,37 +3081,50 @@ export default function Home() {
         let seededCount = 0;
 
         // Seed stocks
-        (data.portfolio.stocks || []).forEach(stock => {
-          if (stock.currentPrice && stock.currentPrice > 0) {
-            const ticker = stock.ticker;
-            // Handle both IDX and US formats in key
-            const cleanTicker = ticker.trim().toUpperCase();
+        (Array.isArray(data.portfolio.stocks) ? data.portfolio.stocks : []).forEach(stock => {
+          if (stock && Number.isFinite(stock.currentPrice) && stock.currentPrice > 0 && typeof stock.ticker === 'string') {
+            const cleanTicker = stock.ticker.trim().toUpperCase();
+            if (!cleanTicker || FORBIDDEN_KEYS.has(cleanTicker.toLowerCase())) return;
             // Try to match default key logic
             const key = stock.market === 'US' ? cleanTicker : (cleanTicker.endsWith('.JK') ? cleanTicker : `${cleanTicker}.JK`);
+            if (FORBIDDEN_KEYS.has(key.toLowerCase())) return;
 
-            seedPrices[key] = {
-              price: stock.currentPrice,
-              change: 0,
-              changeTime: '24h',
-              currency: stock.currency || (stock.market === 'US' ? 'USD' : 'IDR'),
-              lastUpdate: new Date().toISOString(),
-              fromBackup: true // Flag to indicate source
-            };
+            Object.defineProperty(seedPrices, key, {
+              value: {
+                price: stock.currentPrice,
+                change: 0,
+                changeTime: '24h',
+                currency: stock.currency || (stock.market === 'US' ? 'USD' : 'IDR'),
+                lastUpdate: new Date().toISOString(),
+                fromBackup: true // Flag to indicate source
+              },
+              enumerable: true,
+              configurable: true,
+              writable: true
+            });
             seededCount++;
           }
         });
 
         // Seed crypto
-        (data.portfolio.crypto || []).forEach(crypto => {
-          if (crypto.currentPrice && crypto.currentPrice > 0) {
-            seedPrices[crypto.symbol] = {
-              price: crypto.currentPrice,
-              change: 0,
-              changeTime: '24h',
-              currency: 'USD',
-              lastUpdate: new Date().toISOString(),
-              fromBackup: true
-            };
+        (Array.isArray(data.portfolio.crypto) ? data.portfolio.crypto : []).forEach(crypto => {
+          if (crypto && Number.isFinite(crypto.currentPrice) && crypto.currentPrice > 0 && typeof crypto.symbol === 'string') {
+            const cleanSymbol = crypto.symbol.trim().toUpperCase();
+            if (!cleanSymbol || FORBIDDEN_KEYS.has(cleanSymbol.toLowerCase())) return;
+
+            Object.defineProperty(seedPrices, cleanSymbol, {
+              value: {
+                price: crypto.currentPrice,
+                change: 0,
+                changeTime: '24h',
+                currency: 'USD',
+                lastUpdate: new Date().toISOString(),
+                fromBackup: true
+              },
+              enumerable: true,
+              configurable: true,
+              writable: true
+            });
             seededCount++;
           }
         });

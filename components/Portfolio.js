@@ -6,7 +6,7 @@ import MetricsGuideModal from './MetricsGuideModal';
 import { FiRefreshCw, FiPlusCircle, FiDollarSign, FiActivity, FiAlertCircle, FiInfo, FiHelpCircle, FiDownload, FiCreditCard, FiSearch, FiSettings, FiX, FiTrendingUp, FiDisc, FiCamera, FiChevronUp, FiChevronDown, FiEye, FiEyeOff } from 'react-icons/fi';
 import { FaWhatsapp } from 'react-icons/fa';
 import { fetchExchangeRate } from '../lib/fetchPrices';
-import { formatNumber, formatIDR, formatUSD, formatNumberUSD, formatQuantity, escapeCsvCell, formatCsvIDR } from '../lib/utils';
+import { formatNumber, formatIDR, formatUSD, formatNumberUSD, formatQuantity, escapeCsvCell, formatCsvIDR, safeGetStorage } from '../lib/utils';
 import { useLanguage } from '../lib/languageContext';
 import { useTheme } from '../lib/themeContext';
 import { secureLogger } from './../lib/security';
@@ -126,12 +126,7 @@ export default function Portfolio({
   const [activeAssetTab, setActiveAssetTab] = useState('all');
   const [cryptoTableFilter, setCryptoTableFilter] = useState('all'); // 'all', 'combined', 'usdt', 'usdc'
   const [isMetricsGuideOpen, setIsMetricsGuideOpen] = useState(false);
-  const [investedMode, setInvestedMode] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('portsyncro_invested_mode') || 'all';
-    }
-    return 'all';
-  });
+  const [investedMode, setInvestedMode] = useState(() => safeGetStorage('portsyncro_invested_mode', 'all'));
 
   const handleSetInvestedMode = useCallback((mode) => {
     setInvestedMode(mode);

@@ -6,7 +6,7 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import ErrorBoundary from './ErrorBoundary';
 import { useLanguage } from '../lib/languageContext';
-import { formatIDR, formatUSD, formatNumber, formatNumberUSD, escapeCsvCell } from '../lib/utils';
+import { formatIDR, formatUSD, formatNumber, formatNumberUSD, escapeCsvCell, formatIdxLotAmount } from '../lib/utils';
 import { doc, updateDoc } from 'firebase/firestore';
 import { secureLogger } from './../lib/security';
 
@@ -337,7 +337,7 @@ export default function TransactionHistory({
         }
 
         const values = calculateValue(tx);
-        const displayAmount = tx.assetType === 'cash' ? '' : ((tx.assetType === 'stock' && tx.market !== 'US') ? Math.round(tx.amount / 100) : tx.amount);
+        const displayAmount = tx.assetType === 'cash' ? '' : ((tx.assetType === 'stock' && tx.market !== 'US') ? formatIdxLotAmount(tx.amount) : tx.amount);
 
         const row = [
           formatDate(tx.timestamp),
@@ -375,11 +375,11 @@ export default function TransactionHistory({
       document.body.appendChild(link);
       link.click();
 
-      // Cleanup
+      // Cleanup after download begins (1000ms avoids Safari/mobile truncation)
       setTimeout(() => {
-        document.body.removeChild(link);
+        if (link.parentNode) link.parentNode.removeChild(link);
         URL.revokeObjectURL(url);
-      }, 100);
+      }, 1000);
 
     } catch (error) {
       secureLogger.error('Error exporting CSV:', error);
@@ -601,7 +601,7 @@ export default function TransactionHistory({
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-right text-gray-600 dark:text-gray-300 font-mono">
-                        {tx.assetType === 'cash' ? '-' : (tx.assetType === 'stock' && tx.market !== 'US' ? Math.round(tx.amount / 100) : tx.amount)}
+                        {tx.assetType === 'cash' ? '-' : (tx.assetType === 'stock' && tx.market !== 'US' ? formatIdxLotAmount(tx.amount) : tx.amount)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-right text-gray-600 dark:text-gray-300 font-mono">
                         {tx.assetType === 'cash' ? '-' : formatCurrency(tx.price, tx.currency === 'IDR' ? 'IDR' : 'USD')}

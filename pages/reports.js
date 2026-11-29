@@ -20,7 +20,7 @@ import {
     Legend,
     Filler
 } from 'chart.js';
-import { formatIDR, formatUSD, formatQuantity, formatCsvIDR, escapeCsvCell } from '../lib/utils';
+import { formatIDR, formatUSD, formatQuantity, formatCsvIDR, escapeCsvCell, safeGetStorage } from '../lib/utils';
 import { fetchExchangeRate } from '../lib/fetchExchangeRate';
 import { format, subDays, parseISO, isWithinInterval } from 'date-fns';
 import { id, enUS } from 'date-fns/locale';
@@ -174,12 +174,7 @@ export default function Reports() {
         end: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toLocaleDateString('en-CA') // Last day of current month (Local)
     });
     const [currency, setCurrency] = useState('IDR'); // IDR or USD view
-    const [investedMode, setInvestedMode] = useState(() => {
-        if (typeof window !== 'undefined') {
-            return localStorage.getItem('portsyncro_invested_mode') || 'all';
-        }
-        return 'all';
-    });
+    const [investedMode, setInvestedMode] = useState(() => safeGetStorage('portsyncro_invested_mode', 'all'));
 
     const handleSetInvestedMode = useCallback((mode) => {
         setInvestedMode(mode);
