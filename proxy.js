@@ -4,54 +4,49 @@
 import { NextResponse } from 'next/server';
 import { secureLogger } from './lib/security';
 
+function applySecurityHeaders(response) {
+  response.headers.set('X-DNS-Prefetch-Control', 'off');
+  response.headers.set('X-Download-Options', 'noopen');
+  response.headers.set('X-Permitted-Cross-Domain-Policies', 'none');
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  response.headers.set('X-Frame-Options', 'DENY');
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  return response;
+}
+
+function hasMalformedPathEncoding(rawUrl, pathname) {
+  const rawPath = (rawUrl || '').split('?')[0];
+  if (/%2f|%5c/i.test(rawPath) || /%2f|%5c/i.test(pathname)) {
+    return true;
+  }
+  try {
+    decodeURIComponent(pathname);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 // Security proxy function
 export function proxy(request) {
   const { pathname } = request.nextUrl;
+
+  // Reject encoded path separators (%2f/%5c) or invalid percent-encoding cleanly with 400 (avoids Vercel 500 router noise)
+  if (hasMalformedPathEncoding(request.url, pathname)) {
+    const body = pathname.startsWith('/api/')
+      ? NextResponse.json({ error: 'Bad Request' }, { status: 400 })
+      : new NextResponse('Bad Request', { status: 400 });
+    return applySecurityHeaders(body);
+  }
 
   // Log all requests in development
   if (process.env.NODE_ENV !== 'production') {
     secureLogger.log(`[PROXY] ${request.method} ${pathname}`);
   }
 
-  // Security headers for all responses
-  const response = NextResponse.next();
-
-  // Additional security headers
-  response.headers.set('X-DNS-Prefetch-Control', 'off');
-  response.headers.set('X-Download-Options', 'noopen');
-  response.headers.set('X-Permitted-Cross-Domain-Policies', 'none');
-
-  // Prevent MIME type sniffing
-  response.headers.set('X-Content-Type-Options', 'nosniff');
-
-  // Prevent clickjacking
-  response.headers.set('X-Frame-Options', 'DENY');
-
-  // Strict referrer policy
-  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-
-  // Content Security Policy is handled in next.config.js to allow conditional 'unsafe-eval' in dev
-  // and stricter policies in production. Avoiding duplicate headers.
-  // const csp = ...
-
-  // HTTP Strict Transport Security
-  response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
-
-  // Permissions Policy
-  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-
-  // API rate limiting check for sensitive endpoints
-  if (pathname.startsWith('/api/')) {
-    // Add request timestamp for rate limiting
-    response.headers.set('X-Request-Timestamp', Date.now().toString());
-
-    // Log API requests in production for monitoring
-    if (process.env.NODE_ENV === 'production') {
-      secureLogger.log(`[API] ${request.method} ${pathname} - ${request.headers.get('user-agent') || 'Unknown'}`);
-    }
-  }
-
-  // Protect against common attacks
+  // Protect against common scanner user agents before continuing
   const userAgent = request.headers.get('user-agent') || '';
   const suspiciousPatterns = [
     /sqlmap/i,
@@ -70,13 +65,22 @@ export function proxy(request) {
 
   if (suspiciousPatterns.some(pattern => pattern.test(userAgent))) {
     secureLogger.warn(`[SECURITY] Suspicious user agent detected: ${userAgent}`);
-    return new NextResponse('Forbidden', { status: 403 });
+    return applySecurityHeaders(new NextResponse('Forbidden', { status: 403 }));
+  }
+
+  // Security headers for all responses
+  const response = applySecurityHeaders(NextResponse.next());
+
+  // API request metadata & dev/prod audit log
+  if (pathname.startsWith('/api/')) {
+    response.headers.set('X-Request-Timestamp', Date.now().toString());
+    if (process.env.NODE_ENV === 'production') {
+      secureLogger.log(`[API] ${request.method} ${pathname} - ${userAgent || 'Unknown'}`);
+    }
   }
 
   // NOTE: x-forwarded-for, x-real-ip, etc. are LEGITIMATE headers
   // added by proxies/CDNs like Vercel. DO NOT BLOCK THEM.
-  // Previous code was blocking these which would break production.
-
   return response;
 }
 

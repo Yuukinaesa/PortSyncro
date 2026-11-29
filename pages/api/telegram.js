@@ -4,7 +4,9 @@
 
 import { handleUpdate, handleCallbackQuery, getTelegramApi } from '../../lib/telegramBot.js';
 import { getAdminDb } from '../../lib/firebaseAdmin.js';
-import { secureLogger, timingSafeCompare } from '../../lib/security.js';
+import { secureLogger, timingSafeCompare, RateLimiter, getClientIp } from '../../lib/security.js';
+
+const authFailureLimiter = new RateLimiter(60000, 10);
 
 // Rate limiting for webhook (prevent abuse)
 const webhookRateLimit = new Map();
@@ -63,16 +65,23 @@ function callTelegramBotApi(botToken, method, payload = null) {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const isProduction = process.env.NODE_ENV === 'production';
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
   const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET || '';
-  const cronSecret = process.env.CRON_SECRET || webhookSecret;
+  // Role isolation: GET diagnostics/setup require TELEGRAM_ADMIN_SECRET (or CRON_SECRET), never reusing TELEGRAM_WEBHOOK_SECRET in production
+  const adminSecret = process.env.TELEGRAM_ADMIN_SECRET || process.env.CRON_SECRET || (isProduction ? '' : webhookSecret);
+  const clientIp = getClientIp(req);
 
   // ═══════════════════════════════════════════════════════════════
   // 1. GET: Diagnostics & 1-Click Auto Setup (Admin Secret Protected)
   // ═══════════════════════════════════════════════════════════════
   if (req.method === 'GET') {
+    if (isProduction && authFailureLimiter.isBlocked(clientIp)) {
+      res.setHeader('Retry-After', '60');
+      return res.status(429).json({ ok: false, error: 'Too many failed authentication attempts' });
+    }
+
     const rawHost = (req.headers.host || '').toLowerCase().trim();
-    const isProduction = process.env.NODE_ENV === 'production';
     const hostParts = rawHost.split(':');
     const portNum = hostParts.length === 2 ? Number(hostParts[1]) : null;
     const isLocalHost = (hostParts[0] === 'localhost' || hostParts[0] === '127.0.0.1') &&
@@ -80,15 +89,16 @@ export default async function handler(req, res) {
     const isProductionDomain = rawHost === 'portsyncro.arfan.biz.id' || rawHost === 'www.portsyncro.arfan.biz.id';
     const isAllowedHost = isProduction ? isProductionDomain : (isProductionDomain || isLocalHost);
 
-    // Fail-closed in production: require valid CRON_SECRET / TELEGRAM_WEBHOOK_SECRET before leaking diagnostics or calling Telegram API
+    // Fail-closed in production: require valid TELEGRAM_ADMIN_SECRET / CRON_SECRET before leaking diagnostics or calling Telegram API
     const authHeader = req.headers.authorization;
     const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : '';
     const querySecret = typeof req.query.secret === 'string' ? req.query.secret : '';
-    const hasValidSecret = Boolean(cronSecret) && (
-      timingSafeCompare(bearerToken, cronSecret) || timingSafeCompare(querySecret, cronSecret)
+    const hasValidSecret = Boolean(adminSecret) && (
+      timingSafeCompare(bearerToken, adminSecret) || timingSafeCompare(querySecret, adminSecret)
     );
 
     if (isProduction && !hasValidSecret) {
+      authFailureLimiter.isAllowed(clientIp);
       return res.status(401).json({
         ok: false,
         error: 'Unauthorized'
@@ -118,7 +128,8 @@ export default async function handler(req, res) {
         });
       }
 
-      if (isProduction && (!cronSecret || !hasValidSecret)) {
+      if (isProduction && (!adminSecret || !hasValidSecret)) {
+        authFailureLimiter.isAllowed(clientIp);
         return res.status(401).json({
           ok: false,
           error: 'Unauthorized: Valid secret token required to modify webhook.'
@@ -254,11 +265,17 @@ export default async function handler(req, res) {
   }
 
   // ═══════════════════════════════════════════════════════════════
-  // 2. SECURITY: Strict Telegram webhook secret verification (fail-closed in production)
+  // 2. SECURITY: Strict Telegram webhook secret verification (fail-closed + auth-failure rate limit)
   // ═══════════════════════════════════════════════════════════════
+  if (isProduction && authFailureLimiter.isBlocked(clientIp)) {
+    res.setHeader('Retry-After', '60');
+    return res.status(429).json({ error: 'Too many failed authentication attempts' });
+  }
+
   const rawHeader = req.headers['x-telegram-bot-api-secret-token'];
   const requestSecret = typeof rawHeader === 'string' ? rawHeader : '';
-  if ((process.env.NODE_ENV === 'production' && !webhookSecret) || (webhookSecret && (!requestSecret || !timingSafeCompare(requestSecret, webhookSecret)))) {
+  if ((isProduction && !webhookSecret) || (webhookSecret && (!requestSecret || !timingSafeCompare(requestSecret, webhookSecret)))) {
+    authFailureLimiter.isAllowed(clientIp);
     secureLogger.warn('[Telegram Webhook] Missing or invalid secret token detected - Rejecting request.');
     return res.status(401).json({ error: 'Unauthorized payload' });
   }

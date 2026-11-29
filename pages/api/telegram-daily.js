@@ -8,9 +8,10 @@
 //   - Manual / Test run: GET /api/telegram-daily?secret=YOUR_CRON_SECRET&force=true
 
 import { sendDailyReports } from '../../lib/telegramBot.js';
-import { secureLogger, timingSafeCompare, RateLimiter } from '../../lib/security.js';
+import { secureLogger, timingSafeCompare, RateLimiter, getClientIp } from '../../lib/security.js';
 
 const cronInvocationLimiter = new RateLimiter(60000, 3);
+const cronAuthFailureLimiter = new RateLimiter(60000, 10);
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -18,9 +19,16 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const hasExplicitCronSecret = Boolean(process.env.CRON_SECRET);
-  const cronSecret = process.env.CRON_SECRET || process.env.TELEGRAM_WEBHOOK_SECRET;
   const isProduction = process.env.NODE_ENV === 'production';
+  const clientIp = getClientIp(req);
+  if (isProduction && cronAuthFailureLimiter.isBlocked(clientIp)) {
+    res.setHeader('Retry-After', '60');
+    return res.status(429).json({ error: 'Too many failed authentication attempts' });
+  }
+
+  const hasExplicitCronSecret = Boolean(process.env.CRON_SECRET);
+  // Role isolation: in production never fall back to TELEGRAM_WEBHOOK_SECRET for cron execution
+  const cronSecret = process.env.CRON_SECRET || (isProduction ? '' : process.env.TELEGRAM_WEBHOOK_SECRET);
 
   // 1. Detect Vercel Cron invocation header (Vercel sends Authorization: Bearer <CRON_SECRET> when CRON_SECRET is set)
   const isVercelCron = req.headers['x-vercel-cron'] === '1' || req.headers['user-agent']?.includes('vercel-cron');
@@ -37,6 +45,7 @@ export default async function handler(req, res) {
     : (isVercelCron || hasSecretAuth || !isProduction);
 
   if (isProduction && !isAuthorized) {
+    cronAuthFailureLimiter.isAllowed(clientIp);
     secureLogger.warn('[Cron] Unauthorized cron invocation attempt');
     return res.status(401).json({ error: 'Unauthorized' });
   }
@@ -48,6 +57,7 @@ export default async function handler(req, res) {
   // Force send parameter for manual testing or ad-hoc runs (requires explicit secret in production)
   const requestedForce = req.query.force === 'true' || req.query.test === 'true';
   if (requestedForce && isProduction && !hasSecretAuth) {
+    cronAuthFailureLimiter.isAllowed(clientIp);
     secureLogger.warn('[Cron] Unauthorized force-send attempt rejected');
     return res.status(401).json({ error: 'Unauthorized: secret required for force send' });
   }

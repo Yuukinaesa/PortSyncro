@@ -26,15 +26,16 @@ console.log('🤖 RUNNING TELEGRAM BOT & CRON ENDPOINT TESTS...\n');
 
   // Verify host header pinning, secret enforcement on GET diagnostics/setup, & strict POST webhook secret check
   assert(!content.includes('else if (rawHost.endsWith(\'.vercel.app\'))'), 'Must not trust arbitrary .vercel.app Host header for production setWebhook');
-  assert(content.includes('timingSafeCompare(querySecret, cronSecret)'), 'Setup endpoint must validate secret in production');
+  assert(content.includes('timingSafeCompare(querySecret, adminSecret)'), 'Setup endpoint must validate admin/cron secret in production');
   assert(content.includes('isProduction && !hasValidSecret'), 'GET /api/telegram diagnostics must require auth secret in production');
-  assert(content.includes("process.env.NODE_ENV === 'production' && !webhookSecret") && content.includes('timingSafeCompare(requestSecret, webhookSecret)'), 'POST /api/telegram must fail closed on missing/invalid secret token in production');
+  assert(content.includes('isProduction && !webhookSecret') && content.includes('timingSafeCompare(requestSecret, webhookSecret)'), 'POST /api/telegram must fail closed on missing/invalid secret token in production');
+  assert(content.includes('authFailureLimiter.isBlocked(clientIp)'), 'telegram.js must throttle repeated failed authentication attempts');
   assert(!content.includes('Proceeding in permissive mode'), 'POST /api/telegram must reject missing secret token when TELEGRAM_WEBHOOK_SECRET is configured');
 
   console.log('✅ 1. pages/api/telegram.js GET diagnostics, security pinning, and 1-click setup verified.');
 }
 
-// 2. Verify pages/api/telegram-daily.js
+// 2. Verify pages/api/telegram-daily.js & minimal /api/health & proxy %2f guard
 {
   const filePath = path.resolve('pages/api/telegram-daily.js');
   assert(fs.existsSync(filePath), 'pages/api/telegram-daily.js must exist');
@@ -45,9 +46,16 @@ console.log('🤖 RUNNING TELEGRAM BOT & CRON ENDPOINT TESTS...\n');
   assert(content.includes("req.headers['user-agent']?.includes('vercel-cron')"), 'telegram-daily.js must support vercel-cron user agent');
   assert(content.includes("req.query.force === 'true'"), 'telegram-daily.js must support force send query parameter');
   assert(content.includes('isProduction && !hasSecretAuth'), 'telegram-daily.js must require secret for forceSend in production');
+  assert(content.includes('cronAuthFailureLimiter.isBlocked(clientIp)'), 'telegram-daily.js must rate-limit failed auth probes');
+  assert(content.includes("isProduction ? '' : process.env.TELEGRAM_WEBHOOK_SECRET"), 'telegram-daily.js must isolate CRON_SECRET from TELEGRAM_WEBHOOK_SECRET in production');
   assert(content.includes('sendDailyReports({ forceSend })'), 'telegram-daily.js must pass forceSend to sendDailyReports');
 
-  console.log('✅ 2. pages/api/telegram-daily.js Vercel Cron detection & forceSend security guard verified.');
+  const healthContent = fs.readFileSync(path.resolve('pages/api/health.js'), 'utf8');
+  assert(!healthContent.includes('process.uptime') && !healthContent.includes('NODE_ENV') && !healthContent.includes('version:'), '/api/health must not expose uptime, environment, or version metadata');
+  const proxyContent = fs.readFileSync(path.resolve('proxy.js'), 'utf8');
+  assert(proxyContent.includes('/%2f|%5c/i'), 'proxy.js must reject encoded slash/backslash path separators with 400');
+
+  console.log('✅ 2. pages/api/telegram-daily.js Vercel Cron detection, role isolation, minimal /api/health & proxy path guard verified.');
 }
 
   // 2b. Verify pages/api/telegram-link.js unlink cleanup

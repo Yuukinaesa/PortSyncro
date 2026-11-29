@@ -193,6 +193,56 @@ async function runTests() {
         passed++;
     }
 
+    // --- TEST 7: Edge IP Priority, Failed-Auth 429 Throttling & Health Sanitization ---
+    {
+        const { getClientIp } = await import('../lib/security.js');
+        assert.strictEqual(
+            getClientIp({ headers: { 'x-real-ip': '198.51.100.77', 'x-forwarded-for': '8.8.8.8, 198.51.100.77' } }),
+            '198.51.100.77',
+            'getClientIp must prefer edge-verified x-real-ip over spoofed XFF'
+        );
+
+        const { default: telegramHandler } = await import('../pages/api/telegram.js');
+        const prevNodeEnv = process.env.NODE_ENV;
+        const prevWebhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+        try {
+            process.env.NODE_ENV = 'production';
+            process.env.TELEGRAM_WEBHOOK_SECRET = 'valid_webhook_secret_only';
+            // Confirm POST /api/telegram fails with 401 first 10 attempts, then throttles with 429
+            for (let i = 0; i < 10; i++) {
+                const res = new MockRes();
+                await telegramHandler({
+                    method: 'POST',
+                    headers: { 'x-real-ip': '203.0.113.99', 'x-telegram-bot-api-secret-token': 'wrong' },
+                    body: {}
+                }, res);
+                assert.strictEqual(res.statusCode, 401, `Expected 401 on attempt ${i + 1}, got ${res.statusCode}`);
+            }
+            const throttledRes = new MockRes();
+            await telegramHandler({
+                method: 'POST',
+                headers: { 'x-real-ip': '203.0.113.99', 'x-telegram-bot-api-secret-token': 'wrong' },
+                body: {}
+            }, throttledRes);
+            assert.strictEqual(throttledRes.statusCode, 429, `Expected 429 on 11th failed auth attempt, got ${throttledRes.statusCode}`);
+
+            // Role isolation: TELEGRAM_WEBHOOK_SECRET must NOT grant GET diagnostics access in production
+            const roleIsolationRes = new MockRes();
+            await telegramHandler({
+                method: 'GET',
+                headers: { 'x-real-ip': '203.0.113.100', host: 'portsyncro.arfan.biz.id', authorization: 'Bearer valid_webhook_secret_only' },
+                query: {}
+            }, roleIsolationRes);
+            assert.strictEqual(roleIsolationRes.statusCode, 401, 'TELEGRAM_WEBHOOK_SECRET must not unlock GET /api/telegram in production');
+            console.log('\x1b[32m✅ PASS: Edge IP Priority, Failed-Auth 429 Throttling & Secret Role Isolation\x1b[0m');
+            passed++;
+        } finally {
+            process.env.NODE_ENV = prevNodeEnv;
+            if (prevWebhookSecret === undefined) delete process.env.TELEGRAM_WEBHOOK_SECRET;
+            else process.env.TELEGRAM_WEBHOOK_SECRET = prevWebhookSecret;
+        }
+    }
+
     // --- REPORT ---
     global.fetch = originalFetch;
     console.log('\n==================================================');
