@@ -12,30 +12,15 @@ export default function ProtectedRoute({ children, authPage = false, dashboardPa
   const { t } = useLanguage();
 
   useEffect(() => {
-    // Tambahkan timeout untuk menghindari loading tanpa batas
     const checkAuth = async () => {
       if (!loading) {
-        // Jika sudah login dan membuka halaman auth
         if (authPage && user) {
-          router.push('/');
+          router.replace('/');
           return;
         }
 
-        // Jika belum login dan mencoba mengakses halaman yang membutuhkan otentikasi
-        if (!authPage && dashboardPage && !user) {
-          router.push('/login');
-          return;
-        }
-
-        // Jika belum login dan mencoba mengakses halaman selain auth
-        if (!authPage && !dashboardPage && !user) {
-          router.push('/login');
-          return;
-        }
-
-        // Jika sudah login dan mencoba mengakses halaman non-auth/non-dashboard
-        if (!authPage && !dashboardPage && user) {
-          router.push('/');
+        if (!authPage && !user) {
+          router.replace('/login');
           return;
         }
 
@@ -45,22 +30,22 @@ export default function ProtectedRoute({ children, authPage = false, dashboardPa
 
     checkAuth();
 
-    // Timeout jaga-jaga jika loading terlalu lama
+    // Timeout jaga-jaga jika loading auth macet
     const timeoutId = setTimeout(() => {
       if (loading) {
-        secureLogger.log("Auth check timed out, redirecting");
+        secureLogger.log("Auth check timed out");
         if (authPage) {
-          router.push('/');
+          setIsChecking(false);
         } else {
-          router.push('/login');
+          router.replace('/login');
         }
       }
-    }, 5000); // 5 detik timeout
+    }, 5000);
 
     return () => clearTimeout(timeoutId);
   }, [user, loading, router, authPage, dashboardPage]);
 
-  if (loading || isChecking) {
+  if (loading || isChecking || (!authPage && !user) || (authPage && user)) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 flex items-center justify-center">
         <div className="text-center text-white">

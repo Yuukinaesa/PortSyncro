@@ -511,6 +511,7 @@ export default function Home() {
   const refreshIntervalRef = useRef(null);
   const exchangeIntervalRef = useRef(null);
   const initialRefreshDoneRef = useRef(false);
+  const initialPriceFetchDoneRef = useRef(false);
   const isInitializingRef = useRef(false);
 
   // Memoize formatPrice function
@@ -533,30 +534,42 @@ export default function Home() {
 
   // Redirect to login if not authenticated
   useEffect(() => {
+    let cancelled = false;
     const checkAuth = async () => {
       if (!authLoading) {
         if (!user) {
-          // Clean up portfolio state handling on logout
+          // Clean up portfolio state and initial fetch guards on logout
+          initialRefreshDoneRef.current = false;
+          initialPriceFetchDoneRef.current = false;
+          lastSavedAssetsSignatureRef.current = '';
           reset();
-          router.push('/login');
+          router.replace('/login');
         } else {
           try {
             setLoading(true);
             const portfolio = await getUserPortfolio();
+            if (cancelled) return;
             secureLogger.log('Loaded portfolio from Firestore:', portfolio);
 
             // Initialize portfolio state manager
             initializePortfolio(portfolio);
           } catch (error) {
-            secureLogger.error("Error loading portfolio:", error);
+            if (!cancelled) {
+              secureLogger.error("Error loading portfolio:", error);
+            }
           } finally {
-            setLoading(false);
+            if (!cancelled) {
+              setLoading(false);
+            }
           }
         }
       }
     };
 
     checkAuth();
+    return () => {
+      cancelled = true;
+    };
   }, [user, authLoading, router, getUserPortfolio, initializePortfolio, reset]);
 
   // Separate function for actual price fetching
@@ -783,13 +796,12 @@ export default function Home() {
 
   // Set up intervals for exchange rate and price updates - STABLE & LEAK-FREE
   useEffect(() => {
-    if (!isInitialized) return;
+    if (!user || !isInitialized) return;
 
-    // Run initial fetch ONCE when initialized
+    // Run initial exchange rate fetch ONCE when initialized
     if (!initialRefreshDoneRef.current) {
       initialRefreshDoneRef.current = true;
       fetchExchangeRateDataRef.current?.();
-      performPriceFetchRef.current?.();
     }
 
     // Exchange rate update every 5 minutes
@@ -818,7 +830,17 @@ export default function Home() {
         refreshIntervalRef.current = null;
       }
     };
-  }, [isInitialized]);
+  }, [user, isInitialized]);
+
+  // Fetch initial asset prices as soon as portfolio holdings populate (handles onSnapshot arriving after getUserPortfolio)
+  useEffect(() => {
+    if (!user || !isInitialized || initialPriceFetchDoneRef.current) return;
+    const hasHoldings = (assets?.stocks?.length > 0 || assets?.crypto?.length > 0 || assets?.gold?.length > 0);
+    if (hasHoldings) {
+      initialPriceFetchDoneRef.current = true;
+      performPriceFetchRef.current?.();
+    }
+  }, [user, isInitialized, assets]);
 
 
   // Manual refresh functions
@@ -3565,6 +3587,20 @@ export default function Home() {
       };
     }
   }, [pricesLoading, pendingBackup, pendingRestore, handleBackup, handleRestore]);
+
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen bg-gray-50 dark:bg-[#0d1117] flex items-center justify-center">
+        <Head>
+          <title>PortSyncro</title>
+        </Head>
+        <div className="text-center space-y-3" role="status" aria-live="polite">
+          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">{t('loading') || 'Loading...'}</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <ErrorBoundary>

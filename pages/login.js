@@ -8,7 +8,6 @@ import Head from 'next/head';
 import { useTheme } from '../lib/themeContext';
 import { useLanguage } from '../lib/languageContext';
 import { useAuth } from '../lib/authContext';
-import { SESSION_STORAGE_NAME } from '../lib/sessionPolicy';
 import ThemeToggle from '../components/ThemeToggle';
 import LanguageToggle from '../components/LanguageToggle';
 import ProtectedRoute from '../components/ProtectedRoute';
@@ -25,7 +24,7 @@ export default function Login() {
   const router = useRouter();
   const { isDarkMode } = useTheme();
   const { t, language } = useLanguage();
-  const { sessionExpired, sessionExpiredReason } = useAuth();
+  const { sessionExpired, sessionExpiredReason, prepareExplicitLogin, completeExplicitLogin } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
@@ -40,11 +39,14 @@ export default function Login() {
     if (loading) return;
     setError('');
     setLoading(true);
+    prepareExplicitLogin();
 
     try {
-      try { window.localStorage?.removeItem(SESSION_STORAGE_NAME); } catch { /* ignore */ }
-      await signInWithEmailAndPassword(auth, email, password);
-      router.push('/');
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      const sessionReady = await completeExplicitLogin(cred.user);
+      if (sessionReady) {
+        await router.replace('/');
+      }
     } catch (error) {
       secureLogger.error('Login error:', error);
       // Security: Use generic error messages to prevent information leakage
@@ -75,13 +77,16 @@ export default function Login() {
     if (loading) return;
     setError('');
     setLoading(true);
+    prepareExplicitLogin();
     try {
       const demoEmail = process.env.NEXT_PUBLIC_DEMO_EMAIL;
       const demoPassword = process.env.NEXT_PUBLIC_DEMO_PASSWORD;
       if (!demoEmail || !demoPassword) throw new Error('Demo account credentials not configured');
-      try { window.localStorage?.removeItem(SESSION_STORAGE_NAME); } catch { /* ignore */ }
-      await signInWithEmailAndPassword(auth, demoEmail, demoPassword);
-      router.push('/');
+      const cred = await signInWithEmailAndPassword(auth, demoEmail, demoPassword);
+      const sessionReady = await completeExplicitLogin(cred.user);
+      if (sessionReady) {
+        await router.replace('/');
+      }
     } catch (error) {
       secureLogger.error('Demo login error:', error);
       setError(t('demoLoginFailed'));

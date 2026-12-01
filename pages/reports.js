@@ -236,7 +236,7 @@ export default function Reports() {
         if (!authLoading && user) {
             fetchHistory();
         } else if (!authLoading && !user) {
-            router.push('/login');
+            router.replace('/login');
         }
     }, [user, authLoading, router]);
 
@@ -931,6 +931,20 @@ export default function Reports() {
             low
         };
     }, [filteredData, currency, investedMode]);
+
+    if (authLoading || !user) {
+        return (
+            <div className="min-h-screen bg-gray-50 dark:bg-[#0d1117] flex items-center justify-center">
+                <Head>
+                    <title>PortSyncro</title>
+                </Head>
+                <div className="text-center space-y-3" role="status" aria-live="polite">
+                    <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                    <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">{t('loading') || 'Loading...'}</p>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-gray-50 dark:bg-[#0d1117] text-gray-900 dark:text-white font-sans">

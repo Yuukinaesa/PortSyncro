@@ -1,6 +1,7 @@
 
 import { calculatePositionFromTransactions, formatQuantity, formatNumber, normalizeNumberInput, formatCsvIDR, escapeCsvCell, calculateSafeGainPercent, formatUsdInput, formatIdxLotAmount, safeGetStorage, safeSetStorage, parseFinitePositive, MAX_FINITE_AMOUNT } from '../lib/utils.js';
 import refreshOptimizer from '../lib/refreshOptimizer.js';
+import portfolioStateManager from '../lib/portfolioStateManager.js';
 import assert from 'assert';
 
 console.log('\x1b[36m%s\x1b[0m', '🚀 STARTING STRICT LOGIC AUDIT (Using Actual Lib Code)');
@@ -291,6 +292,39 @@ await runAsyncTest('RefreshOptimizer Deferred Queue Drain & Timer Reset', async 
         refreshOptimizer.rateLimitBackoff = origBackoff;
         refreshOptimizer.reset();
     }
+});
+
+// 18. PortfolioStateManager Reset & Snapshot-Before-Initialize Race Prevention
+runTest('PortfolioStateManager Reset & Concurrent Init Safety', () => {
+    portfolioStateManager.reset();
+    assert.strictEqual(portfolioStateManager.getState().isInitialized, false, 'reset() must set isInitialized=false');
+
+    // Simulate Firestore onSnapshot delivering transactions BEFORE getUserPortfolio finishes initialize()
+    portfolioStateManager.updateTransactions([
+        {
+            id: 'tx_race_1',
+            type: 'buy',
+            assetType: 'stock',
+            ticker: 'BBCA',
+            amount: 500,
+            price: 9000,
+            market: 'IDX',
+            currency: 'IDR',
+            timestamp: new Date().toISOString()
+        }
+    ]);
+    assert.strictEqual(portfolioStateManager.getState().assets.stocks.length, 1);
+
+    // Delayed getUserPortfolio returning empty/stale doc assets must NOT wipe snapshot transactions or stocks
+    portfolioStateManager.initialize({ stocks: [], crypto: [], gold: [], cash: [] });
+    const postInitState = portfolioStateManager.getState();
+    assert.strictEqual(postInitState.isInitialized, true);
+    assert.strictEqual(postInitState.transactions.length, 1);
+    assert.strictEqual(postInitState.assets.stocks.length, 1);
+    assert.strictEqual(postInitState.assets.stocks[0].ticker, 'BBCA');
+
+    portfolioStateManager.reset();
+    assert.strictEqual(portfolioStateManager.getState().isInitialized, false);
 });
 
 if (failedTests === 0) {

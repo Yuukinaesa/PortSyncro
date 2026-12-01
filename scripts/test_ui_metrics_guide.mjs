@@ -112,6 +112,23 @@ const confirmResetContent = fs.readFileSync(path.resolve('pages/confirm-reset-pa
 assert(confirmResetContent.includes('isVerifyEmailMode'), 'confirm-reset-password must avoid premature ProtectedRoute redirect in verifyEmail mode');
 const indexContent = fs.readFileSync(path.resolve('pages/index.js'), 'utf8');
 assert(indexContent.includes('sanitizeRestoredTransaction'), 'pages/index.js backup restore must sanitize restored transactions');
-console.log('✅ 5. Dialog a11y, Map aggregation, finite bounds, and auth/session policy hardening verified.');
+
+// 7. Auth transition synchronization, logout tombstone, and unauthenticated UI gates
+assert(authCtxContent.includes('LOGOUT_TOMBSTONE_NAME'), 'authContext must maintain logout tombstone against IndexedDB reload races');
+assert(authCtxContent.includes('completeExplicitLogin'), 'authContext must synchronize explicit login before route transition');
+assert(authCtxContent.includes('beginSignOutCleanup'), 'authContext must clear client user state synchronously on logout');
+
+const loginContent = fs.readFileSync(path.resolve('pages/login.js'), 'utf8');
+assert(loginContent.includes('completeExplicitLogin'), 'login page must finalize session sync before navigating to /');
+const registerContent = fs.readFileSync(path.resolve('pages/register.js'), 'utf8');
+assert(registerContent.includes('completeExplicitLogin'), 'register page must finalize session sync before navigating to /');
+
+assert(indexContent.includes('if (authLoading || !user)'), 'pages/index.js must gate authenticated dashboard chrome behind !authLoading && user');
+assert(indexContent.includes('initialPriceFetchDoneRef'), 'pages/index.js must track initial asset price fetch independently of empty initial init');
+const reportsContent = fs.readFileSync(path.resolve('pages/reports.js'), 'utf8');
+assert(reportsContent.includes('if (authLoading || !user)'), 'pages/reports.js must gate report chrome behind !authLoading && user');
+const protectedRouteContent = fs.readFileSync(path.resolve('components/ProtectedRoute.js'), 'utf8');
+assert(!protectedRouteContent.includes("if (authPage) {\n          router.push('/');"), 'ProtectedRoute must not redirect unauthenticated authPage timeout to /');
+console.log('✅ 5. Dialog a11y, Map aggregation, finite bounds, auth/session sync, and logout UI gates verified.');
 
 console.log('\n🎉 ALL UI METRICS & I18N VERIFICATIONS PASSED 100%!');

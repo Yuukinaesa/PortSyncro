@@ -7,7 +7,7 @@ import Link from 'next/link';
 import Head from 'next/head';
 import { useTheme } from '../lib/themeContext';
 import { useLanguage } from '../lib/languageContext';
-import { SESSION_STORAGE_NAME } from '../lib/sessionPolicy';
+import { useAuth } from '../lib/authContext';
 import ThemeToggle from '../components/ThemeToggle';
 import LanguageToggle from '../components/LanguageToggle';
 import ProtectedRoute from '../components/ProtectedRoute';
@@ -26,6 +26,7 @@ export default function Register() {
   const router = useRouter();
   const { isDarkMode } = useTheme();
   const { t } = useLanguage();
+  const { prepareExplicitLogin, completeExplicitLogin } = useAuth();
 
   const handleRegister = async (e) => {
     e.preventDefault();
@@ -46,12 +47,15 @@ export default function Register() {
       return;
     }
 
+    prepareExplicitLogin();
     try {
-      try { window.localStorage?.removeItem(SESSION_STORAGE_NAME); } catch { /* ignore */ }
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       sendEmailVerification(userCredential.user).catch(() => {});
       secureLogger.log("User registered successfully:", { uid: userCredential.user?.uid });
-      router.push('/');
+      const sessionReady = await completeExplicitLogin(userCredential.user);
+      if (sessionReady) {
+        await router.replace('/');
+      }
     } catch (error) {
       secureLogger.error("Error signing up:", error);
       if (error.code === 'auth/email-already-in-use') {
