@@ -1,7 +1,7 @@
 // pages/confirm-reset-password.js
 import { useState, useEffect, useRef } from 'react';
 import { auth } from '../lib/firebase';
-import { confirmPasswordReset, verifyPasswordResetCode } from 'firebase/auth';
+import { confirmPasswordReset, verifyPasswordResetCode, applyActionCode } from 'firebase/auth';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import Head from 'next/head';
@@ -35,10 +35,37 @@ export default function ConfirmResetPassword() {
 
   useEffect(() => {
     const rawCode = router.query.oobCode;
+    const rawMode = router.query.mode;
     const code = Array.isArray(rawCode) ? rawCode[0] : rawCode;
+    const mode = Array.isArray(rawMode) ? rawMode[0] : rawMode;
+
     if (typeof code === 'string' && code) {
       setOobCode(code);
       setLoading(true);
+
+      if (mode === 'verifyEmail') {
+        applyActionCode(auth, code)
+          .then(async () => {
+            if (auth.currentUser) {
+              await auth.currentUser.reload().catch(() => {});
+            }
+            setError('');
+            setMessage('Email berhasil diverifikasi! Mengalihkan...');
+            if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+            redirectTimerRef.current = setTimeout(() => {
+              router.push(auth.currentUser ? '/' : '/login');
+            }, 2000);
+          })
+          .catch((err) => {
+            secureLogger.error('Error verifying email code:', err);
+            setError('Link verifikasi tidak valid atau sudah kedaluwarsa.');
+          })
+          .finally(() => {
+            setLoading(false);
+          });
+        return;
+      }
+
       verifyPasswordResetCode(auth, code)
         .then((email) => {
           setEmail(email);
@@ -54,7 +81,7 @@ export default function ConfirmResetPassword() {
     } else if (router.isReady) {
       setLoading(false);
     }
-  }, [router.isReady, router.query.oobCode, t]);
+  }, [router, router.isReady, router.query.oobCode, router.query.mode, t]);
 
   const handleResetPassword = async (e) => {
     e.preventDefault();
