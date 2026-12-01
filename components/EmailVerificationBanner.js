@@ -1,18 +1,60 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { sendEmailVerification } from 'firebase/auth';
 import { useAuth } from '../lib/authContext';
 import { useLanguage } from '../lib/languageContext';
-import { FiAlertTriangle, FiMail, FiX } from 'react-icons/fi';
+import { FiAlertTriangle, FiMail, FiRefreshCw, FiX } from 'react-icons/fi';
 
 export default function EmailVerificationBanner() {
   const { user } = useAuth();
   const { language } = useLanguage();
   const [sending, setSending] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
   const [dismissed, setDismissed] = useState(false);
+  const [verifiedNow, setVerifiedNow] = useState(false);
 
-  if (!user || user.emailVerified !== false || dismissed) {
+  const refreshVerificationStatus = useCallback(async () => {
+    if (!user || user.emailVerified || verifiedNow) return;
+    setChecking(true);
+    try {
+      await user.reload();
+      if (user.emailVerified) {
+        setVerifiedNow(true);
+      }
+    } catch {
+      /* ignore transient reload errors */
+    } finally {
+      setChecking(false);
+    }
+  }, [user, verifiedNow]);
+
+  useEffect(() => {
+    setVerifiedNow(false);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (!user || user.emailVerified || verifiedNow || dismissed) return undefined;
+
+    const handleResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        refreshVerificationStatus();
+      }
+    };
+
+    window.addEventListener('focus', handleResume);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleResume);
+    }
+    return () => {
+      window.removeEventListener('focus', handleResume);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResume);
+      }
+    };
+  }, [user, verifiedNow, dismissed, refreshVerificationStatus]);
+
+  if (!user || user.emailVerified !== false || verifiedNow || dismissed) {
     return null;
   }
 
@@ -65,6 +107,15 @@ export default function EmailVerificationBanner() {
               : (language === 'en' ? 'Send Verification' : 'Kirim Verifikasi')}
           </button>
         )}
+        <button
+          type="button"
+          onClick={refreshVerificationStatus}
+          disabled={checking}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-500/40 hover:bg-amber-500/20 font-medium transition-colors disabled:opacity-60"
+        >
+          <FiRefreshCw size={12} className={checking ? 'animate-spin' : ''} />
+          {language === 'en' ? 'Check Status' : 'Cek Status'}
+        </button>
         {error && <span className="text-red-600 dark:text-red-400">{error}</span>}
         <button
           type="button"
