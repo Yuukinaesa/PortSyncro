@@ -103,6 +103,15 @@ assert(authCtxContent.includes('SESSION_IDLE_TIMEOUT_MS'), 'authContext must enf
 
 const sessionPolicyContent = fs.readFileSync(path.resolve('lib/sessionPolicy.js'), 'utf8');
 assert(sessionPolicyContent.includes('7 * 24 * 60 * 60 * 1000'), 'sessionPolicy must set 7-day absolute lifetime');
+
+// 6. Modal scroll-lock ref counting, double-delete lock, verifyEmail route handling, and restore sanitization
+assert(modalContent.includes('dataset.modalCount'), 'MetricsGuideModal must participate in dataset.modalCount scroll lock ref counting');
+const txHistoryContent = fs.readFileSync(path.resolve('components/TransactionHistory.js'), 'utf8');
+assert(txHistoryContent.includes('isDeletingRef'), 'TransactionHistory must guard delete confirmation against double-clicks');
+const confirmResetContent = fs.readFileSync(path.resolve('pages/confirm-reset-password.js'), 'utf8');
+assert(confirmResetContent.includes('isVerifyEmailMode'), 'confirm-reset-password must avoid premature ProtectedRoute redirect in verifyEmail mode');
+const indexContent = fs.readFileSync(path.resolve('pages/index.js'), 'utf8');
+assert(indexContent.includes('sanitizeRestoredTransaction'), 'pages/index.js backup restore must sanitize restored transactions');
 console.log('✅ 5. Dialog a11y, Map aggregation, finite bounds, and auth/session policy hardening verified.');
 
 console.log('\n🎉 ALL UI METRICS & I18N VERIFICATIONS PASSED 100%!');

@@ -27,7 +27,7 @@ function buildCsp(nonce) {
   ].join('; ');
 }
 
-function applySecurityHeaders(response, cspValue = null) {
+function applySecurityHeaders(response, cspValue = null, { isApi = false } = {}) {
   response.headers.set('X-DNS-Prefetch-Control', 'off');
   response.headers.set('X-Download-Options', 'noopen');
   response.headers.set('X-Permitted-Cross-Domain-Policies', 'none');
@@ -36,10 +36,30 @@ function applySecurityHeaders(response, cspValue = null) {
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
   response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+  response.headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (isApi) {
+    response.headers.set('Vary', 'Origin');
+  }
   if (cspValue) {
     response.headers.set('Content-Security-Policy', cspValue);
   }
   return response;
+}
+
+function isForeignOriginRequest(request) {
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  const host = (request.headers.get('x-forwarded-host') || request.headers.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() !== host;
+  } catch {
+    return true;
+  }
 }
 
 function hasMalformedPathEncoding(rawUrl, pathname) {
@@ -94,6 +114,15 @@ export function proxy(request) {
     return applySecurityHeaders(new NextResponse('Forbidden', { status: 403 }));
   }
 
+  // Block cross-origin CORS preflight probes on private API endpoints
+  if (pathname.startsWith('/api/') && request.method === 'OPTIONS' && isForeignOriginRequest(request)) {
+    return applySecurityHeaders(
+      NextResponse.json({ error: 'Forbidden' }, { status: 403 }),
+      null,
+      { isApi: true }
+    );
+  }
+
   // Generate per-request CSPRNG CSP nonce and forward to SSR Document
   const nonce = btoa(crypto.randomUUID());
   const requestHeaders = new Headers(request.headers);
@@ -102,7 +131,8 @@ export function proxy(request) {
   // Security headers + nonce-enforced CSP (no 'unsafe-inline' in production script-src)
   const response = applySecurityHeaders(
     NextResponse.next({ request: { headers: requestHeaders } }),
-    buildCsp(nonce)
+    buildCsp(nonce),
+    { isApi: pathname.startsWith('/api/') }
   );
 
   // API request metadata & dev/prod audit log

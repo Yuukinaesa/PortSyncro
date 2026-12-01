@@ -9,7 +9,7 @@ import { useRouter } from 'next/router';
 import { collection, addDoc, query, orderBy, getDocs, doc, serverTimestamp, updateDoc, where, onSnapshot, setDoc, deleteDoc, writeBatch, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { FiLogOut, FiCreditCard, FiSettings, FiCheck, FiEye, FiEyeOff, FiChevronDown, FiChevronUp, FiSearch, FiX } from 'react-icons/fi';
-import { calculatePortfolioValue, validateTransaction, isPriceDataAvailable, getRealPriceData, calculatePositionFromTransactions, formatIDR, formatUSD, validateIDXLots, safeGetStorage, safeSetStorage } from '../lib/utils';
+import { calculatePortfolioValue, validateTransaction, isPriceDataAvailable, getRealPriceData, calculatePositionFromTransactions, formatIDR, formatUSD, validateIDXLots, safeGetStorage, safeSetStorage, sanitizeRestoredTransaction } from '../lib/utils';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { fetchExchangeRate } from '../lib/fetchExchangeRate';
 import Modal from '../components/Modal';
@@ -479,7 +479,8 @@ export default function Home() {
       const actionQueue = pendingFeatureActionRef.current;
       pendingFeatureActionRef.current = null;
       setConfirmModal(null);
-      setTimeout(() => actionQueue(), 300);
+      const timerId = setTimeout(() => actionQueue(), 300);
+      return () => clearTimeout(timerId);
     }
   }, [pricesLoading, portfolioLoading]);
 
@@ -1342,9 +1343,10 @@ export default function Home() {
       setPendingSnapshot(null); // Clear flag
 
       // Wait a brief moment to ensure state is settled
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
         recordDailySnapshot(isManual);
       }, 500);
+      return () => clearTimeout(timerId);
     }
   }, [pricesLoading, pendingSnapshot, recordDailySnapshot]);
 
@@ -3183,6 +3185,9 @@ export default function Home() {
         });
 
         data.forEach(item => {
+          if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.name !== 'string' || !item.name.trim()) {
+            return;
+          }
           if (item.category === 'stock') {
             // Convert legacy stock to transaction
             const isUS = item.market === 'us' || item.market === 'US';
@@ -3370,6 +3375,17 @@ export default function Home() {
         throw new Error('Invalid backup format');
       }
 
+      // Sanitize and validate all restored transactions BEFORE clearing existing Firestore data
+      const rawTxCount = transactionsData.length;
+      const sanitizedEntries = transactionsData
+        .slice(0, 10000)
+        .map(tx => sanitizeRestoredTransaction(tx, user?.uid || null))
+        .filter(Boolean);
+
+      if (rawTxCount > 0 && sanitizedEntries.length === 0) {
+        throw new Error('Invalid or corrupted transaction entries in backup');
+      }
+
       // 2. Clear existing data first using Batch (FAST)
       if (user) {
         setResetStatus('Cleaning old data...');
@@ -3406,52 +3422,37 @@ export default function Home() {
       }
 
       setResetProgress(30);
-      setResetStatus(`Restoring ${transactionsData.length} transactions...`);
+      setResetStatus(`Restoring ${sanitizedEntries.length} transactions...`);
 
-      // 3. Save transactions to Firestore using Batch (FAST)
+      // 3. Save sanitized transactions to Firestore using Batch (FAST)
       const importedTransactions = [];
-      if (user && transactionsData.length > 0) {
+      if (user && sanitizedEntries.length > 0) {
         const batchSize = 500;
-        const totalRestore = transactionsData.length;
+        const totalRestore = sanitizedEntries.length;
         const chunks = [];
 
         for (let i = 0; i < totalRestore; i += batchSize) {
-          chunks.push(transactionsData.slice(i, i + batchSize));
+          chunks.push(sanitizedEntries.slice(i, i + batchSize));
         }
 
         for (let i = 0; i < chunks.length; i++) {
           const batch = writeBatch(db);
           const chunk = chunks[i];
 
-          chunk.forEach(tx => {
-            // Use original ID if available, otherwise generate new
-            const docId = tx.id || doc(collection(db, 'users', user.uid, 'transactions')).id;
+          chunk.forEach(({ safeDocId, record, timestamp, isoTimestamp }) => {
+            const docId = safeDocId || doc(collection(db, 'users', user.uid, 'transactions')).id;
             const newDocRef = doc(db, 'users', user.uid, 'transactions', docId);
 
-            // Restore original timestamp
-            // For v2.0: tx.timestamp is ISO string -> convert to Date
-            // For Legacy: tx.timestamp might be missing or sentinel -> use new Date() if missing
-            // We avoid serverTimestamp() here to ensure the restored data has concrete time values
-            // compatible with our sorting logic immediately
-            let timestamp;
-            if (tx.timestamp && typeof tx.timestamp === 'string') {
-              timestamp = new Date(tx.timestamp);
-            } else if (tx.timestamp && typeof tx.timestamp.toDate === 'function') {
-              timestamp = tx.timestamp.toDate();
-            } else {
-              timestamp = new Date(); // Fallback for legacy import creation time
-            }
-
             batch.set(newDocRef, {
-              ...tx,
-              timestamp: timestamp
+              ...record,
+              timestamp
             });
 
             // Capture for local update
             importedTransactions.push({
-              ...tx,
+              ...record,
               id: docId,
-              timestamp: timestamp.toISOString()
+              timestamp: isoTimestamp
             });
           });
 
@@ -3495,10 +3496,10 @@ export default function Home() {
       setIsSettingsOpen(false);
 
       // Count items for message
-      const stockCount = transactionsData.filter(tx => tx.assetType === 'stock').length;
-      const cryptoCount = transactionsData.filter(tx => tx.assetType === 'crypto').length;
-      const cashCount = transactionsData.filter(tx => tx.assetType === 'cash').length;
-      const goldCount = transactionsData.filter(tx => tx.assetType === 'gold').length;
+      const stockCount = sanitizedEntries.filter(e => e.record.assetType === 'stock').length;
+      const cryptoCount = sanitizedEntries.filter(e => e.record.assetType === 'crypto').length;
+      const cashCount = sanitizedEntries.filter(e => e.record.assetType === 'cash').length;
+      const goldCount = sanitizedEntries.filter(e => e.record.assetType === 'gold').length;
 
       setConfirmModal({
         isOpen: true,
@@ -3541,13 +3542,13 @@ export default function Home() {
   // Effect to execute pending Backup/Restore once prices are loaded
   useEffect(() => {
     if (!pricesLoading) {
+      const timers = [];
       // Execute Pending Backup
       if (pendingBackup) {
         secureLogger.log('Price update complete, executing queued Backup');
         setPendingBackup(false);
         setConfirmModal(null); // Close waiting modal
-        // Slight delay to allow modal close to animate/render
-        setTimeout(() => handleBackup(), 300);
+        timers.push(setTimeout(() => handleBackup(), 300));
       }
 
       // Execute Pending Restore
@@ -3556,9 +3557,12 @@ export default function Home() {
         const file = pendingRestore;
         setPendingRestore(null);
         setConfirmModal(null); // Close waiting modal
-        // Slight delay
-        setTimeout(() => handleRestore(file), 300);
+        timers.push(setTimeout(() => handleRestore(file), 300));
       }
+
+      return () => {
+        timers.forEach(timerId => clearTimeout(timerId));
+      };
     }
   }, [pricesLoading, pendingBackup, pendingRestore, handleBackup, handleRestore]);
 

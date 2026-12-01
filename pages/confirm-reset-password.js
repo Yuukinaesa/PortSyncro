@@ -111,8 +111,12 @@ export default function ConfirmResetPassword() {
     }
   };
 
-  return (
-    <ProtectedRoute authPage={true}>
+  const queryMode = Array.isArray(router.query.mode) ? router.query.mode[0] : router.query.mode;
+  const urlMode = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('mode') : null;
+  const isVerifyEmailMode = queryMode === 'verifyEmail' || urlMode === 'verifyEmail';
+
+  const pageContent = (
+    <>
       <Head>
         <title>{`${t('resetPassword')} | PortSyncro`}</title>
       </Head>
@@ -233,6 +237,12 @@ export default function ConfirmResetPassword() {
 
         </div>
       </div>
+    </>
+  );
+
+  return isVerifyEmailMode ? pageContent : (
+    <ProtectedRoute authPage={true}>
+      {pageContent}
     </ProtectedRoute>
   );
 }

@@ -26,7 +26,6 @@ export default async function handler(req, res) {
     return res.status(429).json({ error: 'Too many failed authentication attempts' });
   }
 
-  const hasExplicitCronSecret = Boolean(process.env.CRON_SECRET);
   // Role isolation: in production never fall back to TELEGRAM_WEBHOOK_SECRET for cron execution
   const cronSecret = process.env.CRON_SECRET || (isProduction ? '' : process.env.TELEGRAM_WEBHOOK_SECRET);
 
@@ -40,9 +39,7 @@ export default async function handler(req, res) {
 
   // Determine authorization: strictly fail-closed in production (requires explicit secret even if CRON_SECRET unset)
   const hasSecretAuth = isBearerAuth || isQuerySecret;
-  const isAuthorized = hasExplicitCronSecret
-    ? (hasSecretAuth || !isProduction)
-    : (hasSecretAuth || !isProduction);
+  const isAuthorized = hasSecretAuth || !isProduction;
 
   if (isProduction && !isAuthorized) {
     cronAuthFailureLimiter.isAllowed(clientIp);
@@ -74,7 +71,9 @@ export default async function handler(req, res) {
       ok: true,
       timestamp: new Date().toISOString(),
       forceSend,
-      trigger: isVercelCron ? 'vercel-cron' : (isBearerAuth || isQuerySecret ? 'authenticated-request' : 'internal'),
+      trigger: (req.headers['x-vercel-cron'] === '1' && isBearerAuth)
+        ? 'vercel-cron'
+        : (hasSecretAuth ? 'authenticated-request' : 'internal'),
       ...result
     });
   } catch (error) {

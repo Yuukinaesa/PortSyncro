@@ -665,6 +665,87 @@ async function runTests() {
         }
     }
 
+    // --- TEST 11: Prototype Pollution, Constant-Time Compare, Log Redaction, Backup Sanitization & Proxy Headers ---
+    {
+        const { timingSafeCompare, redactSensitiveText, sanitizeInput, sessionSecurity, RateLimiter } = await import('../lib/security.js');
+        const { isSafeFirestoreDocId, sanitizeRestoredTransaction } = await import('../lib/utils.js');
+        const fs = await import('fs');
+
+        // 11a. Constant-time comparison without length early exit
+        assert.strictEqual(timingSafeCompare('secret-abc-123', 'secret-abc-123'), true);
+        assert.strictEqual(timingSafeCompare('secret-abc-123', 'secret-abc-124'), false);
+        assert.strictEqual(timingSafeCompare('short', 'longerSecretValue'), false);
+        assert.strictEqual(timingSafeCompare(null, 'str'), false);
+
+        // 11b. Log redaction covers Bearer JWT, Cookie, query secret, and JSON keys
+        const redactedAuth = redactSensitiveText('Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.payload.sig failed');
+        assert(!redactedAuth.includes('eyJhbGciOi'), 'Authorization Bearer JWT must be redacted');
+        assert(redactedAuth.includes('Authorization: [REDACTED]'));
+        const redactedStandaloneBearer = redactSensitiveText('token rejected: Bearer eyJhbGciOiJSUzI1NiJ9.abc.def');
+        assert(!redactedStandaloneBearer.includes('eyJhbGciOi'));
+        assert(redactedStandaloneBearer.includes('Bearer [REDACTED]'));
+        const redactedUrl = redactSensitiveText('GET /api/telegram-daily?secret=topsecret123&force=true');
+        assert(!redactedUrl.includes('topsecret123'), 'URL query secret must be redacted');
+        const redactedCookie = redactSensitiveText('Cookie: portsyncro_refresh=rawvalue123; Path=/');
+        assert(!redactedCookie.includes('rawvalue123'), 'Cookie header must be redacted');
+
+        // 11c. sanitizeInput.object & sessionSecurity.sanitizeUserData prototype & scheme guards
+        const maliciousObj = JSON.parse('{"name":"<script>ok</script>","__proto__":{"polluted":true},"nested":{"constructor":{"bad":1}}}');
+        const cleanedObj = sanitizeInput.object(maliciousObj);
+        assert.strictEqual(cleanedObj.name, 'scriptok/script');
+        assert.strictEqual(({}).polluted, undefined, 'sanitizeInput.object must not pollute Object.prototype');
+        assert(!Object.prototype.hasOwnProperty.call(cleanedObj, '__proto__'));
+
+        const cleanUser = sessionSecurity.sanitizeUserData({
+            uid: 'u1',
+            email: 'u1@example.com',
+            emailVerified: true,
+            photoURL: 'javascript:alert(1)'
+        });
+        assert.strictEqual(cleanUser.photoURL, null, 'javascript: photoURL must be stripped');
+        const validUser = sessionSecurity.sanitizeUserData({
+            uid: 'u2',
+            email: 'u2@example.com',
+            emailVerified: true,
+            photoURL: 'https://lh3.googleusercontent.com/avatar.png'
+        });
+        assert.strictEqual(validUser.photoURL, 'https://lh3.googleusercontent.com/avatar.png');
+
+        // 11d. RateLimiter respects custom maxKeys < 1000
+        const smallLimiter = new RateLimiter(60000, 5, 3);
+        smallLimiter.isAllowed('ip1');
+        smallLimiter.isAllowed('ip2');
+        smallLimiter.isAllowed('ip3');
+        smallLimiter.isAllowed('ip4');
+        assert(smallLimiter.requests.size <= 3, 'RateLimiter must enforce custom maxKeys bound');
+
+        // 11e. Backup transaction sanitization (path traversal docId, invalid date, uid pinning, Infinity bounds)
+        assert.strictEqual(isSafeFirestoreDocId('tx_123-abc'), true);
+        assert.strictEqual(isSafeFirestoreDocId('../users/victim/transactions/tx1'), false);
+        assert.strictEqual(isSafeFirestoreDocId('sub/path'), false);
+
+        const maliciousTx = JSON.parse('{"id":"../evil/doc","type":"buy","assetType":"stock","ticker":"bbca","amount":100,"price":9000,"userId":"spoofed_victim","timestamp":"not-a-valid-date","__proto__":{"pwn":true}}');
+        const restored = sanitizeRestoredTransaction(maliciousTx, 'real_owner_uid');
+        assert(restored, 'Valid base fields should sanitize cleanly');
+        assert.strictEqual(restored.safeDocId, null, 'Traversal docId must be nulled out');
+        assert.strictEqual(restored.record.userId, 'real_owner_uid', 'Restored tx must bind ownership to current uid');
+        assert.strictEqual(restored.record.ticker, 'BBCA');
+        assert(Number.isFinite(new Date(restored.isoTimestamp).getTime()), 'Invalid timestamp must normalize safely');
+        assert.strictEqual(({}).pwn, undefined);
+
+        const extremeTx = sanitizeRestoredTransaction({ type: 'buy', assetType: 'crypto', symbol: 'BTC', amount: 1e30, price: 50000 }, 'u1');
+        assert.strictEqual(extremeTx, null, 'Out-of-bounds restored tx amount must be rejected');
+
+        // 11f. Proxy cross-origin header hardening
+        const proxySource = fs.readFileSync('proxy.js', 'utf8');
+        assert(proxySource.includes('Cross-Origin-Resource-Policy'), 'proxy.js must set Cross-Origin-Resource-Policy');
+        assert(proxySource.includes('Cross-Origin-Opener-Policy'), 'proxy.js must set Cross-Origin-Opener-Policy');
+        assert(proxySource.includes("isForeignOriginRequest(request)"), 'proxy.js must block foreign CORS OPTIONS preflights on /api/*');
+
+        console.log('\x1b[32m✅ PASS: Prototype Pollution, Constant-Time Compare, Log Redaction, Backup Sanitization & Proxy Headers Verified\x1b[0m');
+        passed++;
+    }
+
     // --- REPORT ---
     global.fetch = originalFetch;
     console.log('\n==================================================');

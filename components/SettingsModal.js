@@ -27,7 +27,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
     useEffect(() => {
         if (!showResetConfirm && !showIOSPrompt && !showMacOSPrompt && !showManualPrompt) return;
         const handleEsc = (e) => {
-            if (e.key === 'Escape') {
+            if (e.key === 'Escape' && !isLoading) {
                 setShowResetConfirm(false);
                 setResetInput('');
                 setResetError('');
@@ -38,7 +38,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
         };
         window.addEventListener('keydown', handleEsc);
         return () => window.removeEventListener('keydown', handleEsc);
-    }, [showResetConfirm, showIOSPrompt, showMacOSPrompt, showManualPrompt]);
+    }, [showResetConfirm, showIOSPrompt, showMacOSPrompt, showManualPrompt, isLoading]);
 
     const handleInstallClick = async () => {
         const result = await installPWA();
@@ -54,7 +54,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
     // Processing Overlay
     if (isLoading) {
         return (
-            <div className="fixed inset-0 z-[10001] flex flex-col items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fadeIn">
+            <div role="status" aria-live="polite" className="fixed inset-0 z-[10001] flex flex-col items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fadeIn">
                 <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-3xl p-8 shadow-2xl text-center space-y-6 border border-gray-100 dark:border-gray-700">
                     <div className="w-20 h-20 bg-blue-50 dark:bg-blue-900/20 rounded-full flex items-center justify-center mx-auto mb-4 animate-pulse">
                         <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
@@ -94,6 +94,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                 {/* Install App Button */}
                 {showInstallButton && (
                     <button
+                        type="button"
                         onClick={handleInstallClick}
                         className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-[#0d1117] border border-gray-200 dark:border-gray-800 rounded-2xl hover:bg-gray-100 dark:hover:bg-[#1f2937] hover:border-gray-300 dark:hover:border-gray-700 transition-all duration-200 group"
                     >
@@ -115,6 +116,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
 
                 {/* Hide Balance Toggle */}
                 <button
+                    type="button"
                     onClick={onToggleHideBalance}
                     className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-[#0d1117] border border-gray-200 dark:border-gray-800 rounded-2xl hover:bg-gray-100 dark:hover:bg-[#1f2937] hover:border-gray-300 dark:hover:border-gray-700 transition-all duration-200 group"
                 >
@@ -135,6 +137,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
 
                 {/* Theme Toggle */}
                 <button
+                    type="button"
                     onClick={toggleTheme}
                     className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-[#0d1117] border border-gray-200 dark:border-gray-800 rounded-2xl hover:bg-gray-100 dark:hover:bg-[#1f2937] hover:border-gray-300 dark:hover:border-gray-700 transition-all duration-200 group"
                 >
@@ -155,6 +158,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
 
                 {/* Language Toggle */}
                 <button
+                    type="button"
                     onClick={toggleLanguage}
                     className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-[#0d1117] border border-gray-200 dark:border-gray-800 rounded-2xl hover:bg-gray-100 dark:hover:bg-[#1f2937] hover:border-gray-300 dark:hover:border-gray-700 transition-all duration-200 group"
                 >
@@ -176,6 +180,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
 
                 {/* Asset Allocation Button */}
                 <button
+                    type="button"
                     onClick={() => {
                         if (onOpenAllocation) onOpenAllocation();
                         onClose();
@@ -199,6 +204,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
 
                 {/* Portfolio Reports Button */}
                 <button
+                    type="button"
                     onClick={() => {
                         if (onOpenReports) onOpenReports();
                         onClose();
@@ -228,6 +234,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
 
                     {/* Backup Button */}
                     <button
+                        type="button"
                         onClick={onBackup}
                         className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-[#0d1117] border border-gray-200 dark:border-gray-800 rounded-2xl hover:bg-gray-100 dark:hover:bg-[#1f2937] hover:border-gray-300 dark:hover:border-gray-700 transition-all duration-200 group mb-2"
                     >
@@ -247,7 +254,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                     </button>
 
                     {/* Restore Button */}
-                    <label className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-[#0d1117] border border-gray-200 dark:border-gray-800 rounded-2xl hover:bg-gray-100 dark:hover:bg-[#1f2937] hover:border-gray-300 dark:hover:border-gray-700 transition-all duration-200 group cursor-pointer">
+                    <label className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-[#0d1117] border border-gray-200 dark:border-gray-800 rounded-2xl hover:bg-gray-100 dark:hover:bg-[#1f2937] hover:border-gray-300 dark:hover:border-gray-700 transition-all duration-200 group cursor-pointer focus-within:ring-2 focus-within:ring-blue-500">
                         <div className="flex items-center gap-4">
                             <div className="p-2 rounded-xl bg-white dark:bg-[#161b22] text-blue-600 dark:text-blue-400 group-hover:text-blue-500 dark:group-hover:text-blue-300 transition-colors shadow-sm">
                                 <FiUpload className="w-5 h-5" />
@@ -272,7 +279,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                                     e.target.value = '';
                                 }
                             }}
-                            className="hidden"
+                            className="sr-only"
                         />
                     </label>
                 </div>
@@ -289,6 +296,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
 
                     {/* Logout All Sessions */}
                     <button
+                        type="button"
                         onClick={onLogoutAllSessions}
                         className="w-full flex items-center justify-between p-4 bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-900/30 rounded-2xl hover:bg-amber-100 dark:hover:bg-amber-900/20 transition-all duration-200 group mb-2"
                     >
@@ -309,6 +317,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
 
                     {/* Reset Portfolio */}
                     <button
+                        type="button"
                         onClick={() => setShowResetConfirm(true)}
                         className="w-full flex items-center justify-between p-4 bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-900/30 rounded-2xl hover:bg-red-100 dark:hover:bg-red-900/20 transition-all duration-200 group"
                     >
@@ -480,6 +489,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                             </ol>
 
                             <button
+                                type="button"
                                 onClick={() => setShowIOSPrompt(false)}
                                 className="w-full bg-[#0ea5e9] text-white font-semibold py-2.5 rounded-xl hover:bg-[#0284c7] transition-colors"
                             >
@@ -533,6 +543,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                             </ol>
 
                             <button
+                                type="button"
                                 onClick={() => setShowMacOSPrompt(false)}
                                 className="w-full bg-[#0ea5e9] text-white font-semibold py-2.5 rounded-xl hover:bg-[#0284c7] transition-colors"
                             >
@@ -586,6 +597,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                             </ol>
 
                             <button
+                                type="button"
                                 onClick={() => setShowManualPrompt(false)}
                                 className="w-full bg-[#0ea5e9] text-white font-semibold py-2.5 rounded-xl hover:bg-[#0284c7] transition-colors"
                             >

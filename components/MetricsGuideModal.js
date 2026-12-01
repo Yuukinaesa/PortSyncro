@@ -8,6 +8,12 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
   const isEn = language === 'en';
   const [mounted, setMounted] = useState(false);
   const previousFocusRef = useRef(null);
+  const dialogRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     setMounted(true);
@@ -15,27 +21,63 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
   }, []);
 
   useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) {
-      previousFocusRef.current = document.activeElement;
+    if (!isOpen || !mounted) return undefined;
+
+    previousFocusRef.current = document.activeElement;
+    const currentCount = parseInt(document.body.dataset.modalCount || '0', 10);
+    document.body.dataset.modalCount = String(currentCount + 1);
+    if (currentCount === 0) {
       const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
       document.body.style.paddingRight = `${scrollbarWidth}px`;
       document.body.style.overflow = 'hidden';
       document.body.classList.add('modal-open');
-      window.addEventListener('keydown', handleKeyDown);
     }
+
+    let focusTimer = null;
+    const currentDialog = dialogRef.current;
+    const focusableElements = currentDialog
+      ? currentDialog.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+      : [];
+    if (focusableElements.length > 0) {
+      focusTimer = setTimeout(() => focusableElements[0].focus(), 50);
+    }
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        onCloseRef.current?.();
+        return;
+      }
+      if (e.key === 'Tab' && focusableElements.length > 0) {
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+        if (e.shiftKey && document.activeElement === firstElement) {
+          e.preventDefault();
+          lastElement.focus();
+        } else if (!e.shiftKey && document.activeElement === lastElement) {
+          e.preventDefault();
+          firstElement.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.paddingRight = '';
-      document.body.style.overflow = 'unset';
-      document.body.classList.remove('modal-open');
+      if (focusTimer) clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
-      if (isOpen && previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
+      const nextCount = Math.max(0, parseInt(document.body.dataset.modalCount || '1', 10) - 1);
+      if (nextCount === 0) {
+        delete document.body.dataset.modalCount;
+        document.body.style.paddingRight = '';
+        document.body.style.overflow = 'unset';
+        document.body.classList.remove('modal-open');
+      } else {
+        document.body.dataset.modalCount = String(nextCount);
+      }
+      if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
         previousFocusRef.current.focus();
       }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, mounted]);
 
   if (!isOpen || !mounted) return null;
 
@@ -45,6 +87,7 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="metrics-guide-modal-title"
@@ -141,6 +184,7 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
         {/* Footer */}
         <div className="p-4 bg-gray-50 dark:bg-[#0d1117] border-t border-gray-100 dark:border-gray-800 flex justify-end">
           <button
+            type="button"
             onClick={onClose}
             className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition-colors shadow-sm"
           >

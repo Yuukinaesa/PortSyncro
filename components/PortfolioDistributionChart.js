@@ -134,15 +134,17 @@ export default function PortfolioDistributionChart({ data = [], title, totalRefe
             {/* Custom clickable legend */}
             <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 mt-2">
                 {data.map((entry, index) => (
-                    <div
-                        key={`legend-${index}`}
-                        className={`flex items-center gap-1.5 cursor-pointer px-2 py-1 rounded-lg transition-all duration-200 select-none
+                    <button
+                        type="button"
+                        key={`legend-${entry.name || index}`}
+                        className={`flex items-center gap-1.5 cursor-pointer px-2.5 py-1.5 rounded-lg transition-all duration-200 select-none
                             ${activeIndex === index
                                 ? 'bg-gray-100 dark:bg-gray-800 scale-105'
                                 : 'hover:bg-gray-50 dark:hover:bg-gray-800/50 opacity-70 hover:opacity-100'
                             }`}
                         onClick={() => setActiveIndex(index)}
                         onTouchStart={() => setActiveIndex(index)}
+                        aria-pressed={activeIndex === index}
                     >
                         <span
                             className="w-3 h-3 rounded-sm flex-shrink-0"
@@ -151,7 +153,7 @@ export default function PortfolioDistributionChart({ data = [], title, totalRefe
                         <span className={`text-xs font-bold ${activeIndex === index ? 'text-gray-900 dark:text-white' : 'text-gray-600 dark:text-gray-400'}`}>
                             {entry.name}
                         </span>
-                    </div>
+                    </button>
                 ))}
             </div>
         </div>

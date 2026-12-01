@@ -96,6 +96,14 @@ const nextConfig = {
                         key: 'Vercel-CDN-Cache-Control',
                         value: 'no-store',
                     },
+                    {
+                        key: 'Cross-Origin-Resource-Policy',
+                        value: 'same-origin',
+                    },
+                    {
+                        key: 'Vary',
+                        value: 'Origin',
+                    },
                 ],
             },
             {
@@ -171,6 +179,14 @@ const nextConfig = {
                     {
                         key: 'X-Permitted-Cross-Domain-Policies',
                         value: 'none'
+                    },
+                    {
+                        key: 'Cross-Origin-Resource-Policy',
+                        value: 'same-origin'
+                    },
+                    {
+                        key: 'Cross-Origin-Opener-Policy',
+                        value: 'same-origin-allow-popups'
                     },
                     {
                         key: 'X-XSS-Protection',

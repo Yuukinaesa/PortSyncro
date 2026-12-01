@@ -28,13 +28,23 @@ function MyApp({ Component, pageProps }) {
           secureLogger.warn('Chunk load error detected (New Deployment?), forcing reload...');
 
           // Prevent infinite reload loop
-          const lastReload = sessionStorage.getItem('chunk_reload_ts');
+          let lastReload = null;
+          try {
+            lastReload = sessionStorage.getItem('chunk_reload_ts');
+          } catch {
+            lastReload = null;
+          }
           const now = Date.now();
+          const parsedLastReload = lastReload ? parseInt(lastReload, 10) : 0;
 
           // Only reload if we haven't reloaded in the last 10 seconds
-          if (!lastReload || (now - parseInt(lastReload)) > 10000) {
-            sessionStorage.setItem('chunk_reload_ts', String(now));
-            window.location.reload(true);
+          if (!parsedLastReload || !Number.isFinite(parsedLastReload) || (now - parsedLastReload) > 10000) {
+            try {
+              sessionStorage.setItem('chunk_reload_ts', String(now));
+            } catch {
+              // Storage unavailable in strict privacy contexts
+            }
+            window.location.reload();
           }
         }
       };

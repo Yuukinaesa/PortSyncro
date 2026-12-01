@@ -217,6 +217,7 @@ export default function AssetAllocationModal({ isOpen, onClose, assets, prices, 
                     <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
                         {['all', 'stock', 'crypto', 'gold', 'cash'].map(type => (
                             <button
+                                type="button"
                                 key={type}
                                 onClick={() => {
                                     setActiveTab(type);
@@ -239,6 +240,7 @@ export default function AssetAllocationModal({ isOpen, onClose, assets, prices, 
                     {activeTab !== 'all' && (
                         <div className="flex bg-gray-100 dark:bg-gray-800 p-1 rounded-lg">
                             <button
+                                type="button"
                                 onClick={() => setCalculationBasis('total')}
                                 className={`flex-1 py-1.5 px-3 rounded-md text-xs font-bold transition-all ${calculationBasis === 'total'
                                     ? 'bg-white dark:bg-gray-700 text-blue-600 dark:text-blue-400 shadow-sm'
@@ -248,6 +250,7 @@ export default function AssetAllocationModal({ isOpen, onClose, assets, prices, 
                                 {t('percentageOfTotal')}
                             </button>
                             <button
+                                type="button"
                                 onClick={() => setCalculationBasis('category')}
                                 className={`flex-1 py-1.5 px-3 rounded-md text-xs font-bold transition-all ${calculationBasis === 'category'
                                     ? 'bg-white dark:bg-gray-700 text-blue-600 dark:text-blue-400 shadow-sm'
@@ -262,8 +265,8 @@ export default function AssetAllocationModal({ isOpen, onClose, assets, prices, 
 
                 {/* Allocation List */}
                 <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-2 custom-scrollbar">
-                    {displayItems.map((item, idx) => (
-                        <div key={idx} className="bg-white dark:bg-[#161b22] border border-gray-100 dark:border-gray-800 rounded-xl p-3 hover:shadow-md transition-shadow">
+                    {displayItems.map((item) => (
+                        <div key={`${item.type}-${item.ticker || item.name}`} className="bg-white dark:bg-[#161b22] border border-gray-100 dark:border-gray-800 rounded-xl p-3 hover:shadow-md transition-shadow">
                             <div className="flex justify-between items-start mb-2">
                                 <div className="flex items-center gap-3">
                                     <div className={`

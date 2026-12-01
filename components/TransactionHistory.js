@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { FiClock, FiArrowUp, FiArrowDown, FiDownload, FiTrash2 } from 'react-icons/fi';
 import Modal from './Modal';
 import { db } from '../lib/firebase';
@@ -22,6 +22,7 @@ export default function TransactionHistory({
   const [filter, setFilter] = useState('all'); // all, buy, sell
   const [assetTypeFilter, setAssetTypeFilter] = useState('all'); // all, stock, crypto
   const [confirmModal, setConfirmModal] = useState(null);
+  const isDeletingRef = useRef(false);
   const { t, language } = useLanguage();
 
   // Debug logging
@@ -55,6 +56,8 @@ export default function TransactionHistory({
         confirmText: t('delete'),
         cancelText: t('cancel'),
         onConfirm: async () => {
+          if (isDeletingRef.current) return;
+          isDeletingRef.current = true;
           try {
             // Instead of deleting the transaction, mark it as deleted from history
             // This preserves the transaction for portfolio calculation but hides it from history
@@ -95,6 +98,8 @@ export default function TransactionHistory({
               onConfirm: () => setConfirmModal(null),
               onCancel: () => setConfirmModal(null)
             });
+          } finally {
+            isDeletingRef.current = false;
           }
         },
         onCancel: () => setConfirmModal(null)
@@ -177,11 +182,11 @@ export default function TransactionHistory({
       }
     }
 
-    // Sort by timestamp in descending order
+    // Sort by timestamp in descending order (guarding against invalid dates)
     filtered.sort((a, b) => {
-      const dateA = new Date(a.timestamp);
-      const dateB = new Date(b.timestamp);
-      return dateB - dateA;
+      const timeA = new Date(a.timestamp).getTime();
+      const timeB = new Date(b.timestamp).getTime();
+      return (Number.isFinite(timeB) ? timeB : 0) - (Number.isFinite(timeA) ? timeA : 0);
     });
 
     secureLogger.log('Filtered transactions:', filtered);
@@ -423,6 +428,7 @@ export default function TransactionHistory({
           </div>
           <div className="flex justify-center sm:justify-end">
             <button
+              type="button"
               onClick={exportToCSV}
               className="px-4 py-2 bg-gray-100 dark:bg-[#0d1117] text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white rounded-xl flex items-center gap-2 transition-all duration-200 hover:bg-gray-200 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-800 text-sm font-bold"
               aria-label={t('exportCSV')}
@@ -442,6 +448,7 @@ export default function TransactionHistory({
             <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">{t('transactionType')}</label>
             <div className="flex flex-wrap gap-2">
               <button
+                type="button"
                 onClick={() => setFilter('all')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${filter === 'all'
                   ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
@@ -451,6 +458,7 @@ export default function TransactionHistory({
                 {t('all')}
               </button>
               <button
+                type="button"
                 onClick={() => setFilter('buy')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${filter === 'buy'
                   ? 'bg-green-600 text-white shadow-lg shadow-green-900/20'
@@ -460,6 +468,7 @@ export default function TransactionHistory({
                 {t('buy')}
               </button>
               <button
+                type="button"
                 onClick={() => setFilter('sell')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${filter === 'sell'
                   ? 'bg-red-600 text-white shadow-lg shadow-red-900/20'
@@ -469,6 +478,7 @@ export default function TransactionHistory({
                 {t('sell')}
               </button>
               <button
+                type="button"
                 onClick={() => setFilter('delete')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${filter === 'delete'
                   ? 'bg-gray-800 text-white shadow-lg shadow-gray-900/20'
@@ -485,6 +495,7 @@ export default function TransactionHistory({
             <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">{t('assetType')}</label>
             <div className="flex flex-wrap gap-2">
               <button
+                type="button"
                 onClick={() => setAssetTypeFilter('all')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${assetTypeFilter === 'all'
                   ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
@@ -494,6 +505,7 @@ export default function TransactionHistory({
                 {t('allAssets')}
               </button>
               <button
+                type="button"
                 onClick={() => setAssetTypeFilter('cash')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${assetTypeFilter === 'cash'
                   ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20'
@@ -503,6 +515,7 @@ export default function TransactionHistory({
                 {t('bankAndWalletShort')}
               </button>
               <button
+                type="button"
                 onClick={() => setAssetTypeFilter('stock')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${assetTypeFilter === 'stock'
                   ? 'bg-blue-500 text-white shadow-lg shadow-blue-900/20'
@@ -512,6 +525,7 @@ export default function TransactionHistory({
                 {t('stocks')}
               </button>
               <button
+                type="button"
                 onClick={() => setAssetTypeFilter('crypto')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${assetTypeFilter === 'crypto'
                   ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/20'
@@ -521,6 +535,7 @@ export default function TransactionHistory({
                 {t('crypto')}
               </button>
               <button
+                type="button"
                 onClick={() => setAssetTypeFilter('gold')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 ${assetTypeFilter === 'gold'
                   ? 'bg-yellow-600 text-white shadow-lg shadow-yellow-900/20'
@@ -614,9 +629,11 @@ export default function TransactionHistory({
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-right text-gray-500">
                         <button
+                          type="button"
                           onClick={() => handleDeleteClick(tx)}
-                          className="text-gray-500 hover:text-red-400 transition-colors p-2 rounded-lg hover:bg-red-900/20"
+                          className="text-gray-500 hover:text-red-400 transition-colors p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg hover:bg-red-900/20"
                           title={t('delete')}
+                          aria-label={`${t('delete')} ${tx.ticker || tx.symbol || ''}`.trim()}
                         >
                           <FiTrash2 className="w-4 h-4" />
                         </button>
