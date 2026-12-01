@@ -29,24 +29,26 @@ export default function AssetAllocationModal({ isOpen, onClose, assets, prices, 
             const market = asset.market || 'IDX';
             const symbol = isStock ? (market === 'US' ? asset.ticker : `${asset.ticker}.JK`) : (isGold ? (asset.ticker || 'GOLD') : asset.symbol);
 
-            // Determine price
-            let price = 0;
+            // Determine price (strictly bounded finite non-negative)
+            let rawPrice = 0;
             if (isCash) {
-                price = 1;
+                rawPrice = 1;
             } else if (isGold) {
-                price = asset.currentPrice || 0;
+                rawPrice = parseFloat(asset.currentPrice) || 0;
             } else if (asset.useManualPrice || asset.isManual) {
-                price = asset.manualPrice || asset.price || asset.avgPrice || 0;
+                rawPrice = parseFloat(asset.manualPrice || asset.price || asset.avgPrice) || 0;
             } else {
-                const priceData = prices[symbol];
-                price = priceData ? priceData.price : (asset.currentPrice || 0);
+                const priceData = prices?.[symbol];
+                rawPrice = priceData ? parseFloat(priceData.price) : (parseFloat(asset.currentPrice) || 0);
             }
+            const price = Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : 0;
 
-            // Calculate Value in IDR
+            // Calculate Value in IDR safely (prevents NaN propagation into totalValue)
             let valueIDR = 0;
-            const amount = isStock ? (market === 'US' ? parseFloat(asset.lots) : parseFloat(asset.lots) * 100) : parseFloat(asset.amount);
+            const rawQty = isStock ? (market === 'US' ? parseFloat(asset.lots) : parseFloat(asset.lots) * 100) : parseFloat(asset.amount);
+            const amount = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 0;
 
-            const safeRate = (exchangeRate && exchangeRate > 0) ? exchangeRate : 0;
+            const safeRate = (Number.isFinite(exchangeRate) && exchangeRate > 0) ? exchangeRate : 0;
             if (isStock && market === 'US') {
                 valueIDR = price * amount * safeRate;
             } else if (type === 'crypto') {
@@ -54,6 +56,9 @@ export default function AssetAllocationModal({ isOpen, onClose, assets, prices, 
             } else {
                 // IDR based (IDX Stock, Cash, Gold)
                 valueIDR = price * amount;
+            }
+            if (!Number.isFinite(valueIDR) || valueIDR < 0) {
+                valueIDR = 0;
             }
 
             // Identify Name
@@ -82,20 +87,21 @@ export default function AssetAllocationModal({ isOpen, onClose, assets, prices, 
         // Calculate Total Portfolio Value
         const totalPortfolioValue = allItems.reduce((acc, item) => acc + item.valueIDR, 0);
 
-        // Group by Ticker
-        const grouped = {};
+        // Group by Ticker using safe Map (immune to Object.prototype collisions)
+        const grouped = new Map();
         allItems.forEach(item => {
             const key = `${item.type}-${item.ticker}`;
-            if (!grouped[key]) {
-                grouped[key] = { ...item };
+            const existing = grouped.get(key);
+            if (!existing) {
+                grouped.set(key, { ...item });
             } else {
-                grouped[key].valueIDR += item.valueIDR;
-                grouped[key].amount += item.amount;
+                existing.valueIDR += item.valueIDR;
+                existing.amount += item.amount;
             }
         });
 
         // Convert to array
-        let consolidatedItems = Object.values(grouped);
+        let consolidatedItems = Array.from(grouped.values());
 
         // Sort by Value Descending
         consolidatedItems.sort((a, b) => b.valueIDR - a.valueIDR);

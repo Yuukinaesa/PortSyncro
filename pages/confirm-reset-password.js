@@ -23,7 +23,7 @@ export default function ConfirmResetPassword() {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const router = useRouter();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { isDarkMode } = useTheme();
   const redirectTimerRef = useRef(null);
 
@@ -50,7 +50,7 @@ export default function ConfirmResetPassword() {
               await auth.currentUser.reload().catch(() => {});
             }
             setError('');
-            setMessage('Email berhasil diverifikasi! Mengalihkan...');
+            setMessage(language === 'en' ? 'Email verified successfully! Redirecting...' : 'Email berhasil diverifikasi! Mengalihkan...');
             if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
             redirectTimerRef.current = setTimeout(() => {
               router.push(auth.currentUser ? '/' : '/login');
@@ -58,7 +58,7 @@ export default function ConfirmResetPassword() {
           })
           .catch((err) => {
             secureLogger.error('Error verifying email code:', err);
-            setError('Link verifikasi tidak valid atau sudah kedaluwarsa.');
+            setError(language === 'en' ? 'Verification link is invalid or has expired.' : 'Link verifikasi tidak valid atau sudah kedaluwarsa.');
           })
           .finally(() => {
             setLoading(false);
@@ -81,10 +81,11 @@ export default function ConfirmResetPassword() {
     } else if (router.isReady) {
       setLoading(false);
     }
-  }, [router, router.isReady, router.query.oobCode, router.query.mode, t]);
+  }, [router, router.isReady, router.query.oobCode, router.query.mode, t, language]);
 
   const handleResetPassword = async (e) => {
     e.preventDefault();
+    if (loading) return;
     if (newPassword !== confirmPassword) {
       setError(t('passwordMismatch'));
       return;

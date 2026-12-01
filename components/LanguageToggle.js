@@ -5,7 +5,9 @@ export default function LanguageToggle() {
 
   return (
     <button
+      type="button"
       onClick={toggleLanguage}
+      aria-label={language === 'en' ? 'Switch language to Indonesian' : 'Ubah bahasa ke Inggris'}
       className="group relative inline-flex h-11 items-center justify-center px-4 text-sm font-medium rounded-xl bg-gray-100 text-gray-700 transition-all duration-200 hover:bg-gray-200 hover:scale-105 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:bg-dark-800 dark:text-gray-300 dark:hover:bg-dark-700"
     >
       <span className="relative z-10 font-semibold">

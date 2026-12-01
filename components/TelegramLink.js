@@ -25,10 +25,15 @@ export default function TelegramLink() {
   const copyTimerRef = useRef(null);
   const isCheckingRef = useRef(false);
   const hasSnapshotSyncRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const actionAbortRef = useRef(null);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      actionAbortRef.current?.abort();
     };
   }, []);
 
@@ -97,13 +102,14 @@ export default function TelegramLink() {
           secureLogger.warn('Failed to parse Telegram status error response:', parseErr?.message || parseErr);
         }
         secureLogger.warn('Telegram status check failed:', res.status, errorDetail);
-        if (!silent && !hasSnapshotSyncRef.current) {
+        if (!silent && !hasSnapshotSyncRef.current && isMountedRef.current) {
           setLinkStatus({ error: true, message: errorDetail });
         }
         return;
       }
 
       const data = await res.json();
+      if (!isMountedRef.current) return;
       if (data.error) {
         if (!silent && !hasSnapshotSyncRef.current) {
           setLinkStatus({ error: true, message: data.error });
@@ -113,7 +119,7 @@ export default function TelegramLink() {
       }
     } catch (err) {
       secureLogger.error('Error checking Telegram status:', err);
-      if (!silent && !hasSnapshotSyncRef.current) {
+      if (!silent && !hasSnapshotSyncRef.current && isMountedRef.current) {
         setLinkStatus({ error: true, message: 'Network error. Coba lagi.' });
       }
     } finally {
@@ -161,7 +167,8 @@ export default function TelegramLink() {
       document.addEventListener('visibilitychange', handleResume);
     }
 
-    const pollInterval = linkCode
+    const linkCodeValue = linkCode?.code;
+    const pollInterval = linkCodeValue
       ? setInterval(() => {
           checkStatus({ silent: true });
         }, 3000)
@@ -174,7 +181,7 @@ export default function TelegramLink() {
       }
       if (pollInterval) clearInterval(pollInterval);
     };
-  }, [user, linkCode, linkStatus?.linked, checkStatus]);
+  }, [user, linkCode?.code, linkStatus?.linked, checkStatus]);
 
   // Countdown timer synced to expiresAt wall clock so backgrounded tabs remain accurate
   useEffect(() => {
@@ -201,13 +208,17 @@ export default function TelegramLink() {
   }, [linkCode]);
 
   const generateCode = async () => {
-    if (!user) return;
+    if (!user || loading) return;
     setLoading(true);
     setError(null);
     setCopied(false);
+    actionAbortRef.current?.abort();
+    const controller = new AbortController();
+    actionAbortRef.current = controller;
 
     try {
       const token = await user.getIdToken();
+      if (controller.signal.aborted || !isMountedRef.current) return;
       const res = await fetch('/api/telegram-link', {
         method: 'POST',
         headers: {
@@ -216,8 +227,11 @@ export default function TelegramLink() {
         },
         body: JSON.stringify({
           ...(expectedUsername.trim() ? { telegramUsername: expectedUsername.trim() } : {})
-        })
+        }),
+        signal: controller.signal
       });
+
+      if (controller.signal.aborted || !isMountedRef.current) return;
 
       if (!res.ok) {
         let serverErr = res.status === 504
@@ -227,17 +241,23 @@ export default function TelegramLink() {
           const errBody = await res.json();
           if (errBody?.error) serverErr = errBody.error;
         } catch { /* ignore */ }
-        setError(serverErr);
+        if (isMountedRef.current) setError(serverErr);
         return;
       }
 
       const data = await res.json();
+      if (controller.signal.aborted || !isMountedRef.current) return;
       setLinkCode(data);
       setCountdown(600); // 10 minutes in seconds
     } catch (err) {
-      setError(language === 'en' ? 'Failed to generate code. Try again.' : 'Gagal membuat kode. Coba lagi.');
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
+      if (isMountedRef.current) {
+        setError(language === 'en' ? 'Failed to generate code. Try again.' : 'Gagal membuat kode. Coba lagi.');
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -248,9 +268,12 @@ export default function TelegramLink() {
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(copyText);
+        if (!isMountedRef.current) return;
         setCopied(true);
         if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+        copyTimerRef.current = setTimeout(() => {
+          if (isMountedRef.current) setCopied(false);
+        }, 2000);
       }
     } catch (err) {
       secureLogger.error('Failed to copy to clipboard', err);
@@ -258,15 +281,22 @@ export default function TelegramLink() {
   };
 
   const handleUnlink = async () => {
-    if (!user) return;
+    if (!user || loading) return;
     setError(null);
     setLoading(true);
+    actionAbortRef.current?.abort();
+    const controller = new AbortController();
+    actionAbortRef.current = controller;
     try {
       const token = await user.getIdToken();
+      if (controller.signal.aborted || !isMountedRef.current) return;
       const res = await fetch('/api/telegram-link', {
         method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { 'Authorization': `Bearer ${token}` },
+        signal: controller.signal
       });
+
+      if (controller.signal.aborted || !isMountedRef.current) return;
 
       if (res.ok) {
         setLinkStatus({ linked: false });
@@ -276,9 +306,14 @@ export default function TelegramLink() {
         setError(language === 'en' ? `Failed to unlink (${res.status}). Try again.` : `Gagal memutuskan (${res.status}). Coba lagi.`);
       }
     } catch (err) {
-      setError(language === 'en' ? 'Failed to unlink. Try again.' : 'Gagal memutuskan. Coba lagi.');
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
+      if (isMountedRef.current) {
+        setError(language === 'en' ? 'Failed to unlink. Try again.' : 'Gagal memutuskan. Coba lagi.');
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 

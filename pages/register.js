@@ -28,6 +28,7 @@ export default function Register() {
 
   const handleRegister = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
     setLoading(true);
 
@@ -47,7 +48,7 @@ export default function Register() {
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       sendEmailVerification(userCredential.user).catch(() => {});
-      secureLogger.log("User registered successfully:", userCredential.user);
+      secureLogger.log("User registered successfully:", { uid: userCredential.user?.uid });
       router.push('/');
     } catch (error) {
       secureLogger.error("Error signing up:", error);

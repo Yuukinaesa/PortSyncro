@@ -16,6 +16,11 @@ export default function ConnectionStatus() {
     const lastOnlineRef = useRef(null);
     const pingIntervalRef = useRef(null);
     const handleRetryRef = useRef(null);
+    const showModalRef = useRef(false);
+
+    useEffect(() => {
+        showModalRef.current = showModal;
+    }, [showModal]);
 
     useEffect(() => {
         setMounted(true);
@@ -119,9 +124,9 @@ export default function ConnectionStatus() {
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
             if (navigator.onLine) {
                 const quality = await checkConnectionQuality();
-                if (quality === 'slow' && !showModal) {
+                if (quality === 'slow' && !showModalRef.current) {
                     setShowModal(true);
-                } else if (quality === 'good' && showModal) {
+                } else if (quality === 'good' && showModalRef.current) {
                     setShowModal(false);
                     setRetryCount(0);
                 }
@@ -133,7 +138,18 @@ export default function ConnectionStatus() {
                 clearInterval(pingIntervalRef.current);
             }
         };
-    }, [mounted, showModal, checkConnectionQuality]);
+    }, [mounted, checkConnectionQuality]);
+
+    useEffect(() => {
+        if (!showModal) return undefined;
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                setShowModal(false);
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [showModal]);
 
     // Auto-retry logic with exponential backoff
     const handleRetry = useCallback(async () => {
@@ -233,6 +249,9 @@ export default function ConnectionStatus() {
 
             {/* Modal Container */}
             <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="connection-status-modal-title"
                 className="relative w-full max-w-md animate-modal-in"
                 onClick={(e) => e.stopPropagation()}
             >
@@ -244,6 +263,7 @@ export default function ConnectionStatus() {
 
                     {/* Close Button */}
                     <button
+                        type="button"
                         onClick={handleClose}
                         className="absolute top-4 right-4 p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/10 transition-all duration-200 z-10"
                         aria-label="Close"
@@ -274,7 +294,7 @@ export default function ConnectionStatus() {
                         </div>
 
                         {/* Title */}
-                        <h2 className="text-2xl font-bold text-white mb-4 tracking-tight">
+                        <h2 id="connection-status-modal-title" className="text-2xl font-bold text-white mb-4 tracking-tight">
                             {content.title}
                         </h2>
 
@@ -332,6 +352,7 @@ export default function ConnectionStatus() {
 
                         {/* Retry Button */}
                         <button
+                            type="button"
                             onClick={handleRetry}
                             disabled={retrying}
                             className={`w-full py-4 px-6 rounded-2xl font-bold text-white transition-all duration-300 transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none flex items-center justify-center gap-3 shadow-xl ${connectionQuality === 'offline'

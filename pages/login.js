@@ -34,6 +34,7 @@ export default function Login() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
     setLoading(true);
 
@@ -67,6 +68,7 @@ export default function Login() {
   };
 
   const handleDemoLogin = async () => {
+    if (loading) return;
     setError('');
     setLoading(true);
     try {

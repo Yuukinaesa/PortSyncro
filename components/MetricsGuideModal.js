@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { FiX, FiInfo, FiHelpCircle, FiShield, FiTrendingUp, FiDollarSign } from 'react-icons/fi';
 import { useLanguage } from '../lib/languageContext';
@@ -7,6 +7,7 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
   const { t, language } = useLanguage();
   const isEn = language === 'en';
   const [mounted, setMounted] = useState(false);
+  const previousFocusRef = useRef(null);
 
   useEffect(() => {
     setMounted(true);
@@ -18,6 +19,7 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
       if (e.key === 'Escape') onClose();
     };
     if (isOpen) {
+      previousFocusRef.current = document.activeElement;
       const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
       document.body.style.paddingRight = `${scrollbarWidth}px`;
       document.body.style.overflow = 'hidden';
@@ -29,6 +31,9 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
       document.body.style.overflow = 'unset';
       document.body.classList.remove('modal-open');
       window.removeEventListener('keydown', handleKeyDown);
+      if (isOpen && previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
+        previousFocusRef.current.focus();
+      }
     };
   }, [isOpen, onClose]);
 
@@ -40,6 +45,9 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="metrics-guide-modal-title"
         className="bg-white dark:bg-[#161b22] border border-gray-200 dark:border-gray-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl animate-scale-up"
         onClick={(e) => e.stopPropagation()}
       >
@@ -50,7 +58,7 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
               <FiInfo className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-gray-900 dark:text-white">
+              <h3 id="metrics-guide-modal-title" className="text-base font-bold text-gray-900 dark:text-white">
                 {t('metricsGuideTitle') || (isEn ? 'Portfolio Metrics & Calculation Guide' : 'Panduan Metrik & Hitungan Portofolio')}
               </h3>
               <p className="text-xs text-gray-500">
@@ -59,6 +67,7 @@ export default function MetricsGuideModal({ isOpen, onClose }) {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
             aria-label="Close"

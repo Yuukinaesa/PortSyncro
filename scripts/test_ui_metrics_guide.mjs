@@ -83,4 +83,21 @@ testCases.forEach((tc, idx) => {
 });
 console.log('✅ 4. Mathematical integrity verified: (Current Porto) - (Porto Utuh) === Total P/L.');
 
+// 5. Accessibility Dialog Attributes, Prototype Guards, & Finite Aggregation Checks
+assert(modalContent.includes('role="dialog"'), 'MetricsGuideModal must set role="dialog"');
+assert(modalContent.includes('aria-modal="true"'), 'MetricsGuideModal must set aria-modal="true"');
+
+const connStatusContent = fs.readFileSync(path.resolve('components/ConnectionStatus.js'), 'utf8');
+assert(connStatusContent.includes('role="dialog"'), 'ConnectionStatus modal must set role="dialog"');
+assert(connStatusContent.includes('aria-modal="true"'), 'ConnectionStatus modal must set aria-modal="true"');
+
+const allocContent = fs.readFileSync(path.resolve('components/AssetAllocationModal.js'), 'utf8');
+assert(allocContent.includes('new Map()'), 'AssetAllocationModal must group via Map instead of plain Object');
+assert(allocContent.includes('Number.isFinite('), 'AssetAllocationModal must guard numeric values with Number.isFinite');
+
+const authCtxContent = fs.readFileSync(path.resolve('lib/authContext.js'), 'utf8');
+assert(authCtxContent.includes('FORBIDDEN_OBJECT_KEYS'), 'authContext cleanUndefinedValues must filter prototype keys');
+assert(!authCtxContent.includes("require('crypto')"), 'authContext must not pull CJS require(crypto) into client bundles');
+console.log('✅ 5. Dialog a11y, Map aggregation, finite bounds, and authContext hardening verified.');
+
 console.log('\n🎉 ALL UI METRICS & I18N VERIFICATIONS PASSED 100%!');
