@@ -38,11 +38,11 @@ export default async function handler(req, res) {
   const isBearerAuth = Boolean(cronSecret && authHeader && authHeader.startsWith('Bearer ') && timingSafeCompare(authHeader.slice(7), cronSecret));
   const isQuerySecret = Boolean(cronSecret && typeof req.query.secret === 'string' && timingSafeCompare(req.query.secret, cronSecret));
 
-  // Determine authorization (strictly require secret when CRON_SECRET is configured to defeat UA spoofing)
+  // Determine authorization: strictly fail-closed in production (requires explicit secret even if CRON_SECRET unset)
   const hasSecretAuth = isBearerAuth || isQuerySecret;
   const isAuthorized = hasExplicitCronSecret
     ? (hasSecretAuth || !isProduction)
-    : (isVercelCron || hasSecretAuth || !isProduction);
+    : (hasSecretAuth || !isProduction);
 
   if (isProduction && !isAuthorized) {
     cronAuthFailureLimiter.isAllowed(clientIp);

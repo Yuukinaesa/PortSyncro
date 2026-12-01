@@ -13,8 +13,11 @@ const telegramLinkLimiter = new RateLimiter(60000, 20);
 let cachedAccessToken = null;
 let tokenExpiresAt = 0;
 
-const PROJECT_ID = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+function getFirestoreBase() {
+  const projectId = (process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || '').trim();
+  if (!projectId) throw new Error('Firebase project ID not configured');
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
+}
 
 // ═══════════════════════════════════════════════════════════════
 // MAIN HANDLER
@@ -75,6 +78,28 @@ async function handleGenerateCode(req, res) {
   }
 
   try {
+    // Optional @username binding to harden link code against bearer interception in group chats
+    const rawUsername = typeof req.body?.telegramUsername === 'string' ? req.body.telegramUsername.trim() : '';
+    const cleanedUsername = rawUsername.replace(/^@+/, '').toLowerCase();
+    if (cleanedUsername && !/^[a-z0-9_]{5,32}$/.test(cleanedUsername)) {
+      return res.status(400).json({ error: 'Format username Telegram tidak valid (5-32 karakter huruf, angka, atau underscore).' });
+    }
+
+    // Invalidate any prior unused codes for this user so only one active code exists
+    try {
+      const prevCodes = await firestoreQueryEq('telegram_link_codes', 'uid', uid);
+      for (const prev of prevCodes) {
+        if (prev.data?.used === false) {
+          await firestoreUpdate('telegram_link_codes', prev.id, {
+            used: true,
+            supersededAt: new Date().toISOString()
+          });
+        }
+      }
+    } catch (supErr) {
+      secureLogger.warn('[TelegramLink] Supersede prior codes skipped:', supErr?.message);
+    }
+
     const code = generateLinkCode(6);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
@@ -91,6 +116,7 @@ async function handleGenerateCode(req, res) {
       uid: uid,
       email: email,
       used: false,
+      ...(cleanedUsername ? { expectedUsername: cleanedUsername } : {}),
       createdAt: new Date().toISOString(),
       expiresAt: expiresAt.toISOString(),
     });
@@ -99,7 +125,8 @@ async function handleGenerateCode(req, res) {
       code: code,
       expiresAt: expiresAt.toISOString(),
       expiresIn: '10 menit',
-      instructions: `Kirim perintah ini ke Telegram Bot PortSyncro:\n/link ${code}`
+      ...(cleanedUsername ? { expectedUsername: cleanedUsername } : {}),
+      instructions: `Kirim perintah ini lewat chat pribadi (DM) Bot Telegram PortSyncro (jangan bagikan di grup umum):\n/link ${code}`
     });
   } catch (error) {
     secureLogger.error('[TelegramLink] Generate code error:', error);
@@ -115,7 +142,7 @@ async function handleUnlink(req, res) {
   if (!uid) return res.status(401).json({ error: 'Unauthorized' });
 
   try {
-    // Get current chat ID and any linked groups
+    // Gather all explicit IDs from user document AND query all telegram_links docs referencing uid (catches fromId + stale links)
     const userData = await firestoreGet('users', uid);
     const idsToDelete = new Set();
     if (userData?.telegramChatId) idsToDelete.add(String(userData.telegramChatId));
@@ -126,11 +153,34 @@ async function handleUnlink(req, res) {
       });
     }
 
+    try {
+      const linkedDocs = await firestoreQueryEq('telegram_links', 'uid', uid);
+      for (const docItem of linkedDocs) {
+        if (docItem.id) idsToDelete.add(String(docItem.id));
+      }
+    } catch (qErr) {
+      secureLogger.warn('[TelegramLink] telegram_links uid query fallback:', qErr?.message);
+    }
+
     for (const targetLinkId of idsToDelete) {
       await firestoreDelete('telegram_links', targetLinkId);
       await firestoreDelete('telegram_autopilot', targetLinkId);
     }
     await firestoreDelete('telegram_autopilot', String(uid));
+
+    try {
+      const pendingCodes = await firestoreQueryEq('telegram_link_codes', 'uid', uid);
+      for (const codeDoc of pendingCodes) {
+        if (codeDoc.data?.used === false) {
+          await firestoreUpdate('telegram_link_codes', codeDoc.id, {
+            used: true,
+            revokedAt: new Date().toISOString()
+          });
+        }
+      }
+    } catch (codeErr) {
+      secureLogger.warn('[TelegramLink] Pending code revocation skipped:', codeErr?.message);
+    }
 
     // Remove all telegram fields from user document
     await firestoreDeleteFields('users', uid, [
@@ -185,7 +235,8 @@ async function verifyUserToken(req) {
 
       if (res.ok) {
         const data = await res.json();
-        if (data.users?.length > 0) return data.users[0].localId;
+        const userRecord = data.users?.[0];
+        if (userRecord && !userRecord.disabled) return userRecord.localId;
       }
       return null;
     } finally {
@@ -285,11 +336,11 @@ async function getServiceAccountToken() {
 
 // Read a single document
 async function firestoreGet(collection, docId) {
-  if (!PROJECT_ID) throw new Error('Firebase project ID not configured');
+  const baseUrl = getFirestoreBase();
   const token = await getServiceAccountToken();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
-  const res = await fetch(`${FIRESTORE_BASE}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`, {
+  const res = await fetch(`${baseUrl}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`, {
     headers: { 'Authorization': `Bearer ${token}` },
     signal: controller.signal
   }).finally(() => clearTimeout(timeout));
@@ -300,11 +351,11 @@ async function firestoreGet(collection, docId) {
 
 // Create a document with auto-generated ID
 async function firestoreAdd(collection, fields) {
-  if (!PROJECT_ID) throw new Error('Firebase project ID not configured');
+  const baseUrl = getFirestoreBase();
   const token = await getServiceAccountToken();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
-  const res = await fetch(`${FIRESTORE_BASE}/${encodeURIComponent(collection)}`, {
+  const res = await fetch(`${baseUrl}/${encodeURIComponent(collection)}`, {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${token}`,
@@ -316,13 +367,72 @@ async function firestoreAdd(collection, fields) {
   if (!res.ok) throw new Error(`Firestore ADD to ${collection} failed: ${res.status}`);
 }
 
-// Delete a document
-async function firestoreDelete(collection, docId) {
-  if (!PROJECT_ID) throw new Error('Firebase project ID not configured');
+// Query documents where field == value via Firestore :runQuery
+async function firestoreQueryEq(collection, fieldPath, value) {
+  const baseUrl = getFirestoreBase();
   const token = await getServiceAccountToken();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
-  const res = await fetch(`${FIRESTORE_BASE}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`, {
+  const queryUrl = `${baseUrl}:runQuery`;
+  const res = await fetch(queryUrl, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: collection }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath },
+            op: 'EQUAL',
+            value: toFirestoreFields({ v: value }).v
+          }
+        }
+      }
+    }),
+    signal: controller.signal
+  }).finally(() => clearTimeout(timeout));
+  if (!res.ok) throw new Error(`Firestore QUERY ${collection} failed: ${res.status}`);
+  const rows = await res.json();
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter(r => r.document?.name)
+    .map(r => ({
+      id: r.document.name.split('/').pop(),
+      data: parseFirestoreDoc(r.document)
+    }));
+}
+
+// Partial update fields on an existing document
+async function firestoreUpdate(collection, docId, fields) {
+  const baseUrl = getFirestoreBase();
+  const keys = Object.keys(fields).filter(k => fields[k] !== undefined);
+  if (keys.length === 0) return;
+  const token = await getServiceAccountToken();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  const params = keys.map(f => `updateMask.fieldPaths=${encodeURIComponent(f)}`).join('&');
+  const res = await fetch(`${baseUrl}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}?${params}`, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ fields: toFirestoreFields(fields) }),
+    signal: controller.signal
+  }).finally(() => clearTimeout(timeout));
+  if (!res.ok) throw new Error(`Firestore UPDATE ${collection}/${docId} failed: ${res.status}`);
+}
+
+// Delete a document
+async function firestoreDelete(collection, docId) {
+  const baseUrl = getFirestoreBase();
+  const token = await getServiceAccountToken();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  const res = await fetch(`${baseUrl}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`, {
     method: 'DELETE',
     headers: { 'Authorization': `Bearer ${token}` },
     signal: controller.signal
@@ -335,12 +445,12 @@ async function firestoreDelete(collection, docId) {
 
 // Delete specific fields from a document (equivalent to FieldValue.delete())
 async function firestoreDeleteFields(collection, docId, fieldNames) {
-  if (!PROJECT_ID) throw new Error('Firebase project ID not configured');
+  const baseUrl = getFirestoreBase();
   const token = await getServiceAccountToken();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
   const params = fieldNames.map(f => `updateMask.fieldPaths=${encodeURIComponent(f)}`).join('&');
-  const res = await fetch(`${FIRESTORE_BASE}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}?${params}`, {
+  const res = await fetch(`${baseUrl}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}?${params}`, {
     method: 'PATCH',
     headers: {
       'Authorization': `Bearer ${token}`,

@@ -15,10 +15,13 @@ const colors = {
     cyan: "\x1b[36m",
 };
 
+let failures = 0;
+
 function log(msg, type = 'info') {
     const color = type === 'pass' ? colors.green : type === 'fail' ? colors.red : type === 'warn' ? colors.yellow : colors.reset;
     const prefix = type === 'pass' ? '✅ PASS' : type === 'fail' ? '❌ FAIL' : type === 'warn' ? '⚠️ WARN' : 'ℹ️ INFO';
     console.log(`${color}[${prefix}] ${msg}${colors.reset}`);
+    if (type === 'fail') failures++;
 }
 
 // --- 1. ENCRYPTION LOGIC AUDIT ---
@@ -143,7 +146,11 @@ async function auditHeaders() {
         if (headers['x-content-type-options'] === 'nosniff') log('X-Content-Type-Options: nosniff present', 'pass');
         else log('X-Content-Type-Options Missing', 'fail');
     } catch (e) {
-        log(`Server Request Failed: ${e.message} - Is server running?`, 'fail');
+        if (process.env.SKIP_IF_OFFLINE === 'true') {
+            log(`Server not running locally (SKIP_IF_OFFLINE=true): ${e.message}`, 'warn');
+        } else {
+            log(`Server Request Failed: ${e.message} - Is server running?`, 'fail');
+        }
     }
 }
 
@@ -157,7 +164,7 @@ async function auditApi() {
             body: JSON.stringify({ stocks: [] }),
             signal: AbortSignal.timeout(2000)
         });
-        log(`API Response Status: ${res.status}`, res.status === 200 || res.status === 400 || res.status === 401 || res.status === 429 ? 'pass' : 'warn');
+        log(`API Response Status: ${res.status}`, res.status === 200 || res.status === 400 || res.status === 401 || res.status === 429 ? 'pass' : 'fail');
 
         const rateHeaders = Array.from(res.headers.keys()).filter(h => h.includes('rate') || h.includes('limit'));
         if (rateHeaders.length > 0) {
@@ -166,14 +173,33 @@ async function auditApi() {
             log('No explicit Rate Limit headers found on response (Might be internal only)', 'warn');
         }
     } catch (e) {
-        log(`API Request Failed: ${e.message}`, 'fail');
+        if (process.env.SKIP_IF_OFFLINE === 'true') {
+            log(`API offline check skipped (SKIP_IF_OFFLINE=true): ${e.message}`, 'warn');
+        } else {
+            log(`API Request Failed: ${e.message}`, 'fail');
+        }
     }
 }
 
 // EXECUTE
-console.log("🚀 STARTING PORTSYNCRO PRODUCTION AUDIT...");
-setTimeout(auditEncryption, 100);
-setTimeout(auditValidation, 200);
-setTimeout(auditHeaders, 500); // Wait for async
-setTimeout(auditApi, 1000);
+async function runAudit() {
+    console.log("🚀 STARTING PORTSYNCRO PRODUCTION AUDIT...");
+    auditEncryption();
+    auditValidation();
+    await auditHeaders();
+    await auditApi();
+
+    console.log('\n================================================');
+    if (failures > 0) {
+        console.error(`❌ FULL AUDIT FAILED (${failures} failures detected).`);
+        process.exit(1);
+    }
+    console.log('✅ FULL AUDIT PASSED.');
+    process.exit(0);
+}
+
+runAudit().catch(err => {
+    console.error('❌ AUDIT CRASHED:', err);
+    process.exit(1);
+});
 

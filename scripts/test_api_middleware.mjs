@@ -243,6 +243,141 @@ async function runTests() {
         }
     }
 
+    // --- TEST 8: Disabled Account, Array/Type Payload Attacks, Cron Spoofing, Webhook Flood Isolation & AES-GCM Tag Validation ---
+    {
+        const { encryptData, decryptData } = await import('../lib/encryption.js');
+        const { validateCSRFToken, generateCSRFToken } = await import('../lib/csrf.js');
+        const { validateInput, sanitizeInput } = await import('../lib/security.js');
+        const { default: telegramHandler } = await import('../pages/api/telegram.js');
+        const { default: cronHandler } = await import('../pages/api/telegram-daily.js');
+
+        // 8a. Disabled user rejected on /api/prices
+        global.fetch = async (url) => {
+            if (url.includes('identitytoolkit')) {
+                return { ok: true, json: async () => ({ users: [{ localId: 'disabled_u', disabled: true }] }) };
+            }
+            return { ok: false };
+        };
+        const resDisabled = new MockRes();
+        await handler({
+            method: 'POST',
+            headers: { authorization: 'Bearer tok', 'x-real-ip': '203.0.113.150' },
+            body: { stocks: ['BBCA'] }
+        }, resDisabled);
+        assertStatus('Disabled Firebase user rejected on /api/prices', resDisabled, 401);
+
+        // 8b. Array body & non-boolean gold spoof rejected with 400
+        global.fetch = async (url) => {
+            if (url.includes('identitytoolkit')) {
+                return { ok: true, json: async () => ({ users: [{ localId: 'valid_u', disabled: false }] }) };
+            }
+            return { ok: false };
+        };
+        const resArrBody = new MockRes();
+        await handler({
+            method: 'POST',
+            headers: { authorization: 'Bearer tok', 'x-real-ip': '203.0.113.151' },
+            body: ['BBCA']
+        }, resArrBody);
+        assertStatus('Array body rejected on /api/prices', resArrBody, 400);
+
+        const resGoldSpoof = new MockRes();
+        await handler({
+            method: 'POST',
+            headers: { authorization: 'Bearer tok', 'x-real-ip': '203.0.113.152' },
+            body: { stocks: ['BBCA'], crypto: [], gold: 'true' }
+        }, resGoldSpoof);
+        assertStatus('Non-boolean gold type rejected on /api/prices', resGoldSpoof, 400);
+
+        // 8c. Cron fails closed in production even with spoofed UA/header & missing CRON_SECRET
+        const prevNodeEnv = process.env.NODE_ENV;
+        const prevCronSecret = process.env.CRON_SECRET;
+        const prevWebhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+        const prevBotToken = process.env.TELEGRAM_BOT_TOKEN;
+        try {
+            process.env.NODE_ENV = 'production';
+            delete process.env.CRON_SECRET;
+            const resSpoofCron = new MockRes();
+            await cronHandler({
+                method: 'GET',
+                headers: { 'x-real-ip': '198.51.100.200', 'x-vercel-cron': '1', 'user-agent': 'vercel-cron/1.0' },
+                query: {}
+            }, resSpoofCron);
+            assertStatus('Spoofed Vercel Cron fails closed without CRON_SECRET', resSpoofCron, 401);
+
+            // 8d. Per-user-in-group webhook throttling & duplicate update_id isolation
+            process.env.TELEGRAM_WEBHOOK_SECRET = 'sec_123';
+            process.env.TELEGRAM_BOT_TOKEN = '123456:ABC_mock_bot_token';
+            const sentCooldowns = [];
+            global.fetch = async (url, opts = {}) => {
+                if (url.includes('api.telegram.org')) {
+                    const body = JSON.parse(opts.body || '{}');
+                    if (url.endsWith('/sendMessage')) sentCooldowns.push(body);
+                    return { ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) };
+                }
+                return { ok: false, status: 404 };
+            };
+
+            // Flood user 222 in group -100777
+            for (let i = 0; i < 11; i++) {
+                const r = new MockRes();
+                await telegramHandler({
+                    method: 'POST',
+                    headers: { 'x-telegram-bot-api-secret-token': 'sec_123', 'x-real-ip': '198.51.100.201' },
+                    body: { update_id: 7000 + i, message: { chat: { id: -100777 }, from: { id: 222 }, text: '/start' } }
+                }, r);
+                if (i === 10) assert.strictEqual(r.body?.rateLimited, true, '11th request from noisy member must be rateLimited');
+            }
+            assert(sentCooldowns.some(m => m.text.includes('Terlalu banyak permintaan')), 'Rate-limited user must receive visible cooldown notice');
+
+            // Member 333 in the SAME group must NOT be blocked
+            const rOtherMember = new MockRes();
+            await telegramHandler({
+                method: 'POST',
+                headers: { 'x-telegram-bot-api-secret-token': 'sec_123', 'x-real-ip': '198.51.100.201' },
+                body: { update_id: 7100, message: { chat: { id: -100777 }, from: { id: 333 }, text: '/start' } }
+            }, rOtherMember);
+            assert.notStrictEqual(rOtherMember.body?.rateLimited, true, 'Other group member must not be DoSed by noisy user');
+
+            // Duplicate update_id 7100 must be deduplicated
+            const rDup = new MockRes();
+            await telegramHandler({
+                method: 'POST',
+                headers: { 'x-telegram-bot-api-secret-token': 'sec_123', 'x-real-ip': '198.51.100.201' },
+                body: { update_id: 7100, message: { chat: { id: -100777 }, from: { id: 333 }, text: '/start' } }
+            }, rDup);
+            assert.strictEqual(rDup.body?.deduplicated, true, 'Replayed update_id must be suppressed');
+        } finally {
+            process.env.NODE_ENV = prevNodeEnv;
+            if (prevCronSecret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = prevCronSecret;
+            if (prevWebhookSecret === undefined) delete process.env.TELEGRAM_WEBHOOK_SECRET; else process.env.TELEGRAM_WEBHOOK_SECRET = prevWebhookSecret;
+            if (prevBotToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = prevBotToken;
+        }
+
+        // 8e. CSRF null-userId binding, AES-GCM short tag forgery & Infinity guard
+        const anonCsrf = generateCSRFToken(null);
+        const uidCsrf = generateCSRFToken('uid_owner');
+        assert.strictEqual(validateCSRFToken(anonCsrf, 'uid_owner'), false, 'Anonymous CSRF token must NOT pass for authenticated uid');
+        assert.strictEqual(validateCSRFToken(uidCsrf, null), false, 'User-bound CSRF token must NOT pass without userId');
+        assert.strictEqual(validateCSRFToken(uidCsrf, 'uid_owner'), true);
+
+        const prevEnc = process.env.ENCRYPTION_KEY;
+        process.env.ENCRYPTION_KEY = '12345678901234567890123456789012';
+        try {
+            const ct = encryptData({ secret: 42 });
+            assert.strictEqual(decryptData({ ...ct, authTag: ct.authTag.slice(0, 8) }), null, 'Truncated GCM authTag must fail authentication');
+            assert.strictEqual(decryptData({ ...ct, algorithm: 'aes-256-cbc' }), null, 'Non-GCM algorithm claim must be rejected');
+            assert.deepStrictEqual(decryptData(ct), { secret: 42 });
+        } finally {
+            if (prevEnc === undefined) delete process.env.ENCRYPTION_KEY; else process.env.ENCRYPTION_KEY = prevEnc;
+        }
+
+        assert.strictEqual(validateInput.amount(Infinity), false);
+        assert.strictEqual(sanitizeInput.number('1e999'), 0);
+        console.log('\x1b[32m✅ PASS: Disabled Account, Payload Type Checks, Cron Fail-Closed, Group Flood Isolation, CSRF, & GCM Tag Guards\x1b[0m');
+        passed++;
+    }
+
     // --- REPORT ---
     global.fetch = originalFetch;
     console.log('\n==================================================');

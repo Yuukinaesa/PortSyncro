@@ -21,6 +21,7 @@ export default function TelegramLink() {
   const [error, setError] = useState(null);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [countdown, setCountdown] = useState(0);
+  const [expectedUsername, setExpectedUsername] = useState('');
   const copyTimerRef = useRef(null);
   const isCheckingRef = useRef(false);
   const hasSnapshotSyncRef = useRef(false);
@@ -41,8 +42,11 @@ export default function TelegramLink() {
       checkingStatus: language === 'en' ? 'Checking status...' : 'Memeriksa status...',
       generateCode: language === 'en' ? 'Generate Link Code' : 'Buat Kode Link',
       codeInstructions: language === 'en'
-        ? 'Send this command to the PortSyncro Telegram Bot:'
-        : 'Kirim perintah ini ke Bot Telegram PortSyncro:',
+        ? 'Send this command via private DM to the PortSyncro Telegram Bot (never share in public groups):'
+        : 'Kirim perintah ini lewat chat pribadi (DM) Bot PortSyncro (jangan bagikan kode ini di grup umum):',
+      usernameOptionalLabel: language === 'en'
+        ? 'Bind to Telegram @username (optional, prevents code interception)'
+        : 'Kunci ke @username Telegram (opsional, cegah pembajakan kode)',
       codeExpires: language === 'en' ? 'Code expires in' : 'Kode kedaluwarsa dalam',
       minutes: language === 'en' ? 'minutes' : 'menit',
       seconds: language === 'en' ? 'seconds' : 'detik',
@@ -209,14 +213,21 @@ export default function TelegramLink() {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
-        }
+        },
+        body: JSON.stringify({
+          ...(expectedUsername.trim() ? { telegramUsername: expectedUsername.trim() } : {})
+        })
       });
 
       if (!res.ok) {
-        const errorMsg = res.status === 504 
+        let serverErr = res.status === 504
           ? 'Server timeout. Coba lagi dalam beberapa detik.'
           : `Server error (${res.status}). Coba lagi.`;
-        setError(errorMsg);
+        try {
+          const errBody = await res.json();
+          if (errBody?.error) serverErr = errBody.error;
+        } catch { /* ignore */ }
+        setError(serverErr);
         return;
       }
 
@@ -366,15 +377,29 @@ export default function TelegramLink() {
       ) : (
         <div className="telegram-link-actions">
           {!linkCode ? (
-            <button
-              type="button"
-              onClick={generateCode}
-              disabled={loading}
-              className="telegram-btn telegram-btn-primary"
-            >
-              {loading ? <FiRefreshCw size={16} className="spin" /> : <FiLink size={16} />}
-              {t('generateCode')}
-            </button>
+            <div className="space-y-2">
+              <label className="block text-xs text-slate-400">
+                {t('usernameOptionalLabel')}
+                <input
+                  type="text"
+                  value={expectedUsername}
+                  onChange={(e) => setExpectedUsername(e.target.value)}
+                  placeholder="@username"
+                  maxLength={33}
+                  disabled={loading}
+                  className="mt-1 w-full rounded-lg border border-slate-700/60 bg-slate-900/50 px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={generateCode}
+                disabled={loading}
+                className="telegram-btn telegram-btn-primary"
+              >
+                {loading ? <FiRefreshCw size={16} className="spin" /> : <FiLink size={16} />}
+                {t('generateCode')}
+              </button>
+            </div>
           ) : (
             <div className="telegram-code-container">
               <p className="telegram-code-instructions">{t('codeInstructions')}</p>

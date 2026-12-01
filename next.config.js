@@ -142,6 +142,7 @@ const nextConfig = {
                             "connect-src 'self' https://api.coingecko.com https://pro-api.coingecko.com https://query1.finance.yahoo.com https://query2.finance.yahoo.com https://min-api.cryptocompare.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebase.googleapis.com https://api.exchangerate-api.com https://v6.exchangerate-api.com https://api.fixer.io https://api.currencylayer.com https://api.frankfurter.app https://www.indogold.id https://www.google.com https://*.firebaseio.com https://*.firebase.com wss://*.firebaseio.com wss://*.firebase.com https://fonts.googleapis.com https://fonts.gstatic.com",
                             "worker-src 'self' blob:",
                             "frame-src 'none'",
+                            "frame-ancestors 'none'",
                             "object-src 'none'",
                             "base-uri 'self'",
                             "form-action 'self'",

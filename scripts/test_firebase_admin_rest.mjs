@@ -2,7 +2,7 @@
 // Automated verification for high-performance Firestore REST Client in lib/firebaseAdmin.js
 
 import assert from 'assert';
-import adminCompat, { getAdminDb, FieldValue, FirestoreDocument, FirestoreCollection, FirestoreQuery } from '../lib/firebaseAdmin.js';
+import adminCompat, { getAdminDb, getAdminAuth, FieldValue, FirestoreDocument, FirestoreCollection, FirestoreQuery, FirestoreWriteBatch } from '../lib/firebaseAdmin.js';
 
 console.log('🧪 RUNNING FIRESTORE REST CLIENT UNIT TESTS...\n');
 
@@ -74,6 +74,93 @@ console.log('🧪 RUNNING FIRESTORE REST CLIENT UNIT TESTS...\n');
   assert.strictEqual(adminCompat.firestore.FieldValue, FieldValue);
 
   console.log('✅ 4. adminCompat legacy compatibility layer verified.');
+}
+
+// 5. Verify Atomic create(), updateIfUnmodified(), FirestoreWriteBatch (:commit), & disabled user rejection
+{
+  const cryptoMod = await import('crypto');
+  const { privateKey } = cryptoMod.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+
+  const prevEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const prevKey = process.env.FIREBASE_PRIVATE_KEY;
+  const prevProj = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  const prevApiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
+  const origFetch = global.fetch;
+
+  process.env.FIREBASE_CLIENT_EMAIL = 'test@example.iam.gserviceaccount.com';
+  process.env.FIREBASE_PRIVATE_KEY = pem;
+  process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = 'test-project';
+  process.env.NEXT_PUBLIC_FIREBASE_API_KEY = 'test-api-key';
+
+  let commitPayloads = [];
+  let createCalls = 0;
+
+  global.fetch = async (url, opts = {}) => {
+    if (url.includes('oauth2.googleapis.com/token')) {
+      return { ok: true, json: async () => ({ access_token: 'mock_token', expires_in: 3600 }) };
+    }
+    if (url.includes('currentDocument.exists=false')) {
+      createCalls++;
+      if (createCalls === 1) {
+        return { ok: true, status: 200, json: async () => ({ updateTime: '2026-12-01T00:00:00Z' }) };
+      }
+      return { ok: false, status: 409, text: async () => 'ALREADY_EXISTS' };
+    }
+    if (url.includes('currentDocument.updateTime=')) {
+      const okAttempt = url.includes(encodeURIComponent('2026-12-01T00:00:01Z'));
+      return okAttempt
+        ? { ok: true, status: 200, json: async () => ({}) }
+        : { ok: false, status: 412, text: async () => 'FAILED_PRECONDITION' };
+    }
+    if (url.endsWith(':commit')) {
+      const parsed = JSON.parse(opts.body);
+      commitPayloads.push(parsed);
+      return { ok: true, status: 200, json: async () => ({ writeResults: parsed.writes.map(() => ({})) }) };
+    }
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return { ok: true, json: async () => ({ users: [{ localId: 'uid_disabled', email: 'x@y.com', disabled: true }] }) };
+    }
+    return { ok: false, status: 404, text: async () => 'Not Found' };
+  };
+
+  try {
+    const db = getAdminDb();
+    assert(db, 'getAdminDb must initialize with service account env');
+
+    const lockDoc = db.collection('telegram_updates').doc('999111');
+    const c1 = await lockDoc.create({ updateId: 999111 });
+    const c2 = await lockDoc.create({ updateId: 999111 });
+    assert.strictEqual(c1.created, true, 'First atomic create() must succeed');
+    assert.strictEqual(c2.created, false, 'Concurrent/duplicate create() must return created=false on 409');
+    assert.strictEqual(c2.conflict, true);
+
+    const codeDoc = db.collection('telegram_link_codes').doc('code_doc_1');
+    const u1 = await codeDoc.updateIfUnmodified({ used: true }, '2026-12-01T00:00:01Z');
+    const u2 = await codeDoc.updateIfUnmodified({ used: true }, 'stale-time');
+    assert.strictEqual(u1.updated, true, 'Matching updateTime claim must succeed');
+    assert.strictEqual(u2.updated, false, 'Stale updateTime claim must fail on 412');
+
+    const batch = db.batch();
+    batch.create(db.collection('users').doc('u1').collection('transactions').doc('tg_1_0'), { amount: 10 });
+    batch.create(db.collection('users').doc('u1').collection('transactions').doc('tg_1_1'), { amount: 20 });
+    const batchRes = await batch.commit();
+    assert.strictEqual(batchRes.writeResults.length, 2);
+    assert.strictEqual(commitPayloads.length, 1);
+    assert.strictEqual(commitPayloads[0].writes.length, 2);
+    assert.deepStrictEqual(commitPayloads[0].writes[0].currentDocument, { exists: false });
+
+    const authUser = await getAdminAuth().verifyIdToken('token_disabled_user');
+    assert.strictEqual(authUser, null, 'Disabled Firebase users must be rejected by getAdminAuth().verifyIdToken');
+
+    console.log('✅ 5. Atomic create(), optimistic updateIfUnmodified(), batch :commit, and disabled user rejection verified.');
+  } finally {
+    global.fetch = origFetch;
+    if (prevEmail === undefined) delete process.env.FIREBASE_CLIENT_EMAIL; else process.env.FIREBASE_CLIENT_EMAIL = prevEmail;
+    if (prevKey === undefined) delete process.env.FIREBASE_PRIVATE_KEY; else process.env.FIREBASE_PRIVATE_KEY = prevKey;
+    if (prevProj === undefined) delete process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID; else process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = prevProj;
+    if (prevApiKey === undefined) delete process.env.NEXT_PUBLIC_FIREBASE_API_KEY; else process.env.NEXT_PUBLIC_FIREBASE_API_KEY = prevApiKey;
+  }
 }
 
 console.log('\n🎉 ALL FIRESTORE REST TESTS PASSED 100%!');

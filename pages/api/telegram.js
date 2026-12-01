@@ -2,20 +2,21 @@
 // Telegram Bot Webhook & Diagnostics Endpoint for PortSyncro
 // Handles webhook updates from Telegram and provides 1-click self-healing diagnostics
 
-import { handleUpdate, handleCallbackQuery, getTelegramApi } from '../../lib/telegramBot.js';
+import { handleUpdate, handleCallbackQuery, getTelegramApi, claimTelegramUpdate } from '../../lib/telegramBot.js';
 import { getAdminDb } from '../../lib/firebaseAdmin.js';
 import { secureLogger, timingSafeCompare, RateLimiter, getClientIp } from '../../lib/security.js';
 
 const authFailureLimiter = new RateLimiter(60000, 10);
+const rateLimitNoticeLimiter = new RateLimiter(10000, 1, 2000); // Max 1 rate-limit reply per 10s per key
 
-// Rate limiting for webhook (prevent abuse)
+// Rate limiting for webhook (prevent abuse, scoped per sender-in-chat so one noisy member doesn't DoS a whole group)
 const webhookRateLimit = new Map();
 const WEBHOOK_RATE_LIMIT_WINDOW = 1000; // 1 second
-const WEBHOOK_RATE_LIMIT_MAX = 10; // max 10 updates per second per chat
+const WEBHOOK_RATE_LIMIT_MAX = 10; // max 10 updates per second per sender key
 
-function checkWebhookRateLimit(chatId) {
+function checkWebhookRateLimit(rateKey) {
   const now = Date.now();
-  const key = String(chatId);
+  const key = String(rateKey);
   
   if (!webhookRateLimit.has(key)) {
     webhookRateLimit.set(key, [now]);
@@ -294,20 +295,37 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true }); // Acknowledge but ignore empty pings
     }
 
-    // Get chat ID for rate limiting
+    // Get chat & sender ID for per-sender rate limiting (keeps groups isolated per member)
     const chatId = messageObj?.chat?.id || update.callback_query?.message?.chat?.id;
-    
-    // Rate limit check
-    if (chatId && !checkWebhookRateLimit(chatId)) {
-      secureLogger.warn(`[Telegram Webhook] Rate limit exceeded for chat ${chatId}`);
-      return res.status(200).json({ ok: true }); // Acknowledge but don't process
+    const fromId = messageObj?.from?.id || update.callback_query?.from?.id;
+    const rateKey = chatId ? (fromId ? `${chatId}:${fromId}` : String(chatId)) : null;
+
+    // Rate limit check (notify user at most once per 10s instead of silent drop)
+    if (rateKey && !checkWebhookRateLimit(rateKey)) {
+      secureLogger.warn(`[Telegram Webhook] Rate limit exceeded for ${rateKey}`);
+      if (chatId && rateLimitNoticeLimiter.isAllowed(rateKey)) {
+        try {
+          await callTelegramBotApi(botToken, 'sendMessage', {
+            chat_id: chatId,
+            text: '⏳ Terlalu banyak permintaan dalam waktu singkat. Tunggu beberapa detik lalu coba lagi.'
+          });
+        } catch { /* ignore notification errors during flood */ }
+      }
+      return res.status(200).json({ ok: true, rateLimited: true });
+    }
+
+    // Idempotent update_id claim: suppresses duplicate writes/replies across Telegram webhook retries
+    const isFreshUpdate = await claimTelegramUpdate(update);
+    if (!isFreshUpdate) {
+      secureLogger.log(`[Telegram Webhook] Duplicate update_id ${update.update_id} skipped`);
+      return res.status(200).json({ ok: true, deduplicated: true });
     }
 
     // Route to appropriate handler
     if (update.callback_query) {
       await handleCallbackQuery(update.callback_query);
     } else if (messageObj) {
-      await handleUpdate(update);
+      await handleUpdate(update, { preClaimed: true });
     }
 
     // Always respond 200 to Telegram (prevents Telegram retry loops)

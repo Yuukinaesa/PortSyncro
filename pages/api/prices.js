@@ -1,8 +1,7 @@
 // pages/api/prices.js
 import { fetchStockPrices, fetchCryptoPrices, fetchGoldPrices } from '../../lib/fetchPrices.js';
 import { getClientIp } from '../../lib/security.js';
-import { secureLogger } from '../../lib/securityMonitoring.js';
-import { enhancedSecurityMonitor } from '../../lib/enhancedSecurity.js';
+import { secureLogger, securityMonitor } from '../../lib/securityMonitoring.js';
 
 // Enhanced rate limiting with user-based tracking
 const rateLimitMap = new Map();
@@ -45,7 +44,7 @@ function checkRateLimit(identifier) {
   const resetTime = Math.ceil((windowStart + RATE_LIMIT_WINDOW) / 1000);
 
   if (validRequests.length >= RATE_LIMIT_MAX_REQUESTS) {
-    enhancedSecurityMonitor.recordSuspiciousPattern('RATE_LIMIT_EXCEEDED', {
+    securityMonitor.recordSuspiciousActivity('RATE_LIMIT_EXCEEDED', {
       identifier,
       endpoint: '/api/prices',
       requests: validRequests.length
@@ -124,8 +123,9 @@ export default async function handler(req, res) {
 
             if (verifyResponse.ok) {
               const verifyData = await verifyResponse.json();
-              if (verifyData.users && verifyData.users.length > 0) {
-                verifiedUid = verifyData.users[0].localId;
+              const userRecord = verifyData.users?.[0];
+              if (userRecord && !userRecord.disabled) {
+                verifiedUid = userRecord.localId;
               }
             } else {
               secureLogger.warn('Token verification failed:', verifyResponse.status);
@@ -161,13 +161,15 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Unauthorized', message: 'Authentication required' });
     }
 
-    // Safe body parsing and destructuring
-    const bodyObj = (req.body && typeof req.body === 'object') ? req.body : {};
-    const { stocks = [], crypto = [], gold = false, exchangeRate = null } = bodyObj;
+    // Safe body parsing and destructuring (reject arrays or primitive request bodies)
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ message: 'Invalid request payload. Expected JSON object.' });
+    }
+    const { stocks = [], crypto = [], gold = false } = req.body;
 
     // STRICT TYPE & ARRAY VALIDATION: Check array types before accessing .length
-    if (!Array.isArray(stocks) || !Array.isArray(crypto)) {
-      return res.status(400).json({ message: 'Invalid input format. Stocks and crypto must be arrays.' });
+    if (!Array.isArray(stocks) || !Array.isArray(crypto) || typeof gold !== 'boolean') {
+      return res.status(400).json({ message: 'Invalid input format. Stocks and crypto must be arrays, and gold must be boolean.' });
     }
 
     // Limit array size to prevent DoS
@@ -180,16 +182,20 @@ export default async function handler(req, res) {
       });
     }
 
-    // STRICT SANITIZATION & WHITELIST: Only allow valid alphanumeric ticker symbols (prevents URL injection and runtime type errors)
-    const safeStocks = stocks
-      .filter(s => typeof s === 'string')
-      .map(s => s.trim().slice(0, 20))
-      .filter(s => /^[A-Za-z0-9.:=\-_^]+$/.test(s));
+    // STRICT SANITIZATION, WHITELIST & DEDUPLICATION: prevents URL injection and upstream amplification
+    const safeStocks = [...new Set(
+      stocks
+        .filter(s => typeof s === 'string')
+        .map(s => s.trim().slice(0, 20))
+        .filter(s => /^[A-Za-z0-9.:=\-_^]+$/.test(s))
+    )];
 
-    const safeCrypto = crypto
-      .filter(c => typeof c === 'string')
-      .map(c => c.trim().slice(0, 20))
-      .filter(c => /^[A-Za-z0-9\-_]+$/.test(c));
+    const safeCrypto = [...new Set(
+      crypto
+        .filter(c => typeof c === 'string')
+        .map(c => c.trim().toUpperCase().slice(0, 20))
+        .filter(c => /^[A-Z0-9\-_]+$/.test(c))
+    )];
 
     if (safeStocks.length === 0 && safeCrypto.length === 0 && !gold) {
       return res.status(400).json({
@@ -281,7 +287,12 @@ export default async function handler(req, res) {
   }
 }
 
-// Ensure Vercel serverless functions have adequate execution duration headroom
+// Ensure Vercel serverless functions have explicit body size limit and adequate timeout headroom
 export const config = {
+  api: {
+    bodyParser: {
+      sizeLimit: '1mb',
+    },
+  },
   maxDuration: 60,
 };

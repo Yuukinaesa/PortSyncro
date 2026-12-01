@@ -36,7 +36,9 @@ jobs:
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true
+
+      - name: Production Dependency CVE Gate (npm audit)
+        run: npm audit --omit=dev --audit-level=high
 
       - name: SCA Dependency Audit (audit-ci)
         run: npx audit-ci --moderate
@@ -91,4 +93,3 @@ jobs:
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: npx snyk test --severity-threshold=high
-        continue-on-error: true
