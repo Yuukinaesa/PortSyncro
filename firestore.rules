@@ -33,6 +33,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Server-only auth sessions (Top-level)
+    match /auth_sessions/{sessionId} {
+      allow read, write: if false;
+    }
+
     // Default deny all other access
     match /{document=**} {
       allow read, write: if false;

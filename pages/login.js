@@ -7,6 +7,8 @@ import Link from 'next/link';
 import Head from 'next/head';
 import { useTheme } from '../lib/themeContext';
 import { useLanguage } from '../lib/languageContext';
+import { useAuth } from '../lib/authContext';
+import { SESSION_STORAGE_NAME } from '../lib/sessionPolicy';
 import ThemeToggle from '../components/ThemeToggle';
 import LanguageToggle from '../components/LanguageToggle';
 import ProtectedRoute from '../components/ProtectedRoute';
@@ -22,7 +24,8 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
   const { isDarkMode } = useTheme();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const { sessionExpired, sessionExpiredReason } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
@@ -39,6 +42,7 @@ export default function Login() {
     setLoading(true);
 
     try {
+      try { window.localStorage?.removeItem(SESSION_STORAGE_NAME); } catch { /* ignore */ }
       await signInWithEmailAndPassword(auth, email, password);
       router.push('/');
     } catch (error) {
@@ -75,6 +79,7 @@ export default function Login() {
       const demoEmail = process.env.NEXT_PUBLIC_DEMO_EMAIL;
       const demoPassword = process.env.NEXT_PUBLIC_DEMO_PASSWORD;
       if (!demoEmail || !demoPassword) throw new Error('Demo account credentials not configured');
+      try { window.localStorage?.removeItem(SESSION_STORAGE_NAME); } catch { /* ignore */ }
       await signInWithEmailAndPassword(auth, demoEmail, demoPassword);
       router.push('/');
     } catch (error) {
@@ -122,6 +127,19 @@ export default function Login() {
                 {t('welcomeBack') || 'Welcome back to your portfolio'}
               </p>
             </div>
+
+            {sessionExpired && !error && (
+              <div role="status" aria-live="polite" className="mb-6 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 flex-shrink-0" />
+                <span>
+                  {sessionExpiredReason === 'idle'
+                    ? (language === 'en' ? 'Your session timed out due to inactivity. Please sign in again.' : 'Sesi Anda berakhir karena tidak ada aktivitas. Silakan masuk kembali.')
+                    : sessionExpiredReason === 'revoked'
+                      ? (language === 'en' ? 'Your session was revoked. Please sign in again.' : 'Sesi Anda telah dicabut. Silakan masuk kembali.')
+                      : (language === 'en' ? 'Your 7-day session expired. Please sign in again.' : 'Sesi 7 hari Anda telah berakhir. Silakan masuk kembali.')}
+                </span>
+              </div>
+            )}
 
             {error && (
               <div role="alert" aria-live="polite" className="mb-6 bg-red-100 dark:bg-red-900/20 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-200 px-4 py-3 rounded-xl text-sm flex items-center gap-2 animate-shake">

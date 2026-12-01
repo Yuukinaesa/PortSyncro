@@ -477,6 +477,194 @@ async function runTests() {
         }
     }
 
+    // --- TEST 10: 7d Absolute, 12h Idle, HttpOnly; Secure; SameSite=Strict Cookie Rotation & Revocation ---
+    {
+        const crypto = await import('crypto');
+        const { default: sessionHandler } = await import('../pages/api/auth/session.js');
+        const { __resetServerSessionStoreForTests } = await import('../lib/serverSession.js');
+        const { encryptData } = await import('../lib/encryption.js');
+        const { SESSION_ABSOLUTE_LIFETIME_MS, SESSION_IDLE_TIMEOUT_MS, REFRESH_COOKIE_NAME } = await import('../lib/sessionPolicy.js');
+
+        __resetServerSessionStoreForTests();
+
+        const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+            modulusLength: 2048,
+            publicKeyEncoding: { type: 'spki', format: 'pem' },
+            privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+        });
+        const signJwt = (headerObj, payloadObj) => {
+            const h = Buffer.from(JSON.stringify(headerObj)).toString('base64url');
+            const p = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+            const sig = crypto.createSign('RSA-SHA256').update(`${h}.${p}`).sign(privateKey, 'base64url');
+            return `${h}.${p}.${sig}`;
+        };
+
+        const prevProj = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+        const prevEnc = process.env.ENCRYPTION_KEY;
+        const prevNodeEnv = process.env.NODE_ENV;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const kid = `session-kid-${nowSec}`;
+
+        process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = 'portfolio-94057';
+        process.env.ENCRYPTION_KEY = '12345678901234567890123456789012';
+        process.env.NODE_ENV = 'production';
+
+        global.fetch = async (url) => {
+            if (url.includes('securetoken@system.gserviceaccount.com')) {
+                return {
+                    ok: true,
+                    headers: { get: () => 'public, max-age=18000' },
+                    json: async () => ({ [kid]: publicKey })
+                };
+            }
+            return { ok: false };
+        };
+
+        try {
+            const accessJwt = signJwt(
+                { alg: 'RS256', kid, typ: 'JWT' },
+                { aud: 'portfolio-94057', iss: 'https://securetoken.google.com/portfolio-94057', sub: 'uid_session_user', iat: nowSec - 5, exp: nowSec + 3600 }
+            );
+
+            // 10a. Missing CSRF custom header blocked with 403
+            const resNoCsrf = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: { authorization: `Bearer ${accessJwt}`, host: 'portsyncro.arfan.biz.id', 'x-real-ip': '198.51.100.220' },
+                body: { action: 'login' }
+            }, resNoCsrf);
+            assertStatus('Cookie login without X-Requested-With rejected with 403', resNoCsrf, 403);
+
+            // 10b. Valid login issues HttpOnly; Secure; SameSite=Strict cookie with 7-day Max-Age=604800
+            const resLogin = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: {
+                    authorization: `Bearer ${accessJwt}`,
+                    'x-requested-with': 'PortSyncro',
+                    origin: 'https://portsyncro.arfan.biz.id',
+                    host: 'portsyncro.arfan.biz.id',
+                    'x-real-ip': '198.51.100.220'
+                },
+                body: { action: 'login' }
+            }, resLogin);
+            assertStatus('Session login sets rotated HttpOnly cookie', resLogin, 200);
+            const rawSetCookie1 = String(resLogin.headers['set-cookie'] || '');
+            assert(rawSetCookie1.includes(`${REFRESH_COOKIE_NAME}=`), 'Must set portsyncro_refresh cookie');
+            assert(rawSetCookie1.includes('HttpOnly'), 'Cookie must be HttpOnly');
+            assert(rawSetCookie1.includes('Secure'), 'Cookie must be Secure in production');
+            assert(rawSetCookie1.includes('SameSite=Strict'), 'Cookie must enforce SameSite=Strict');
+            assert(rawSetCookie1.includes('Max-Age=604800'), 'Cookie Max-Age must be 7 days (604800s)');
+            const cookieVal1 = rawSetCookie1.split(';')[0];
+
+            // 10c. Refresh rotates cookie (gen=2) while preserving 7d absolute expiresAt ceiling
+            const resRotate = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: {
+                    cookie: cookieVal1,
+                    'x-requested-with': 'PortSyncro',
+                    host: 'portsyncro.arfan.biz.id',
+                    'x-real-ip': '198.51.100.220'
+                },
+                body: { action: 'refresh' }
+            }, resRotate);
+            assertStatus('Refresh rotates HttpOnly refresh cookie', resRotate, 200);
+            assert.strictEqual(resRotate.body?.gen, 2);
+            assert.strictEqual(resRotate.body?.expiresAt, resLogin.body?.expiresAt, 'Absolute 7d expiresAt must not slide on refresh');
+            const cookieVal2 = String(resRotate.headers['set-cookie'] || '').split(';')[0];
+            assert.notStrictEqual(cookieVal2, cookieVal1, 'Rotated cookie value must change on every use');
+
+            // 10d. Replaying stale cookieVal1 triggers TOKEN_REUSE_DETECTED and revokes entire session family (blocking cookieVal2 too)
+            const resReplay = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: { cookie: cookieVal1, 'x-requested-with': 'PortSyncro', 'x-real-ip': '198.51.100.220' },
+                body: { action: 'refresh' }
+            }, resReplay);
+            assertStatus('Replaying rotated refresh token rejected with 401', resReplay, 401);
+            assert.strictEqual(resReplay.body?.error, 'TOKEN_REUSE_DETECTED');
+
+            const resFamilyDead = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: { cookie: cookieVal2, 'x-requested-with': 'PortSyncro', 'x-real-ip': '198.51.100.220' },
+                body: { action: 'refresh' }
+            }, resFamilyDead);
+            assertStatus('Compromised session family cookie2 rejected after reuse detection', resFamilyDead, 401);
+
+            // 10e. 7-day absolute expiration & 12-hour idle expiration checks
+            const nowMs = Date.now();
+            const encodeRawCookie = (obj) => `${REFRESH_COOKIE_NAME}=${Buffer.from(JSON.stringify(encryptData(obj)), 'utf8').toString('base64url')}`;
+
+            const expiredAbsCookie = encodeRawCookie({
+                v: 1, uid: 'uid_session_user', sid: 'sid_abs_old', jti: 'jti_abs_1', gen: 1,
+                iat: nowMs - 1000 - SESSION_ABSOLUTE_LIFETIME_MS,
+                exp: nowMs - 1000,
+                lastActiveAt: nowMs - 1000
+            });
+            const resAbsExp = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: { cookie: expiredAbsCookie, 'x-requested-with': 'PortSyncro', 'x-real-ip': '198.51.100.221' },
+                body: { action: 'refresh' }
+            }, resAbsExp);
+            assertStatus('Expired >7d session rejected with 401', resAbsExp, 401);
+            assert.strictEqual(resAbsExp.body?.error, 'ABSOLUTE_EXPIRED');
+
+            const expiredIdleCookie = encodeRawCookie({
+                v: 1, uid: 'uid_session_user', sid: 'sid_idle_old', jti: 'jti_idle_1', gen: 1,
+                iat: nowMs - SESSION_IDLE_TIMEOUT_MS - 120000,
+                exp: nowMs + 86400000,
+                lastActiveAt: nowMs - SESSION_IDLE_TIMEOUT_MS - 60000
+            });
+            const resIdleExp = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: { cookie: expiredIdleCookie, 'x-requested-with': 'PortSyncro', 'x-real-ip': '198.51.100.222' },
+                body: { action: 'refresh' }
+            }, resIdleExp);
+            assertStatus('Idle >12h session rejected with 401', resIdleExp, 401);
+            assert.strictEqual(resIdleExp.body?.error, 'IDLE_EXPIRED');
+
+            // 10f. Instant logout & revoke-all block existing access JWTs even without cookies
+            const resLogin2 = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: { authorization: `Bearer ${accessJwt}`, 'x-requested-with': 'PortSyncro', 'x-real-ip': '198.51.100.223' },
+                body: { action: 'login' }
+            }, resLogin2);
+            const activeCookie = String(resLogin2.headers['set-cookie'] || '').split(';')[0];
+
+            const resRevokeAll = new MockRes();
+            await sessionHandler({
+                method: 'POST',
+                headers: { authorization: `Bearer ${accessJwt}`, cookie: activeCookie, 'x-requested-with': 'PortSyncro', 'x-real-ip': '198.51.100.223' },
+                body: { action: 'revoke-all' }
+            }, resRevokeAll);
+            assertStatus('revoke-all succeeds and clears cookie', resRevokeAll, 200);
+            assert(String(resRevokeAll.headers['set-cookie'] || '').includes('Max-Age=0'), 'revoke-all must expire cookie immediately');
+
+            const resPostRevokeApi = new MockRes();
+            await handler({
+                method: 'POST',
+                headers: { authorization: `Bearer ${accessJwt}`, 'content-length': '50', 'x-real-ip': '198.51.100.224' },
+                body: { stocks: ['BBCA'] }
+            }, resPostRevokeApi);
+            assertStatus('Short-lived access JWT issued before revoke-all rejected immediately with 401', resPostRevokeApi, 401);
+
+            console.log('\x1b[32m✅ PASS: 7d Absolute, 12h Idle, HttpOnly;Secure;SameSite=Strict Rotation, Reuse Detection & Revoke-All Verified\x1b[0m');
+            passed++;
+        } finally {
+            __resetServerSessionStoreForTests();
+            process.env.NODE_ENV = prevNodeEnv;
+            if (prevProj === undefined) delete process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+            else process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = prevProj;
+            if (prevEnc === undefined) delete process.env.ENCRYPTION_KEY;
+            else process.env.ENCRYPTION_KEY = prevEnc;
+        }
+    }
+
     // --- REPORT ---
     global.fetch = originalFetch;
     console.log('\n==================================================');

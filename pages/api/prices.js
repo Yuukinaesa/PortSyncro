@@ -1,6 +1,6 @@
 // pages/api/prices.js
 import { fetchStockPrices, fetchCryptoPrices, fetchGoldPrices } from '../../lib/fetchPrices.js';
-import { verifyFirebaseIdToken } from '../../lib/firebaseAdmin.js';
+import { authenticateApiRequest } from '../../lib/serverSession.js';
 import { getClientIp } from '../../lib/security.js';
 import { secureLogger, securityMonitor } from '../../lib/securityMonitoring.js';
 
@@ -104,24 +104,21 @@ export default async function handler(req, res) {
       });
     }
 
-    // AUTHENTICATION VERIFICATION (RS256 x509 cert verification + fallback)
+    // AUTHENTICATION & SESSION POLICY VERIFICATION (short-lived <=60m JWT + HttpOnly rotated refresh session + revoke check)
     let verifiedUid = null;
     const authHeader = req.headers.authorization;
 
     if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split('Bearer ')[1];
-      if (token && token !== 'null' && token !== 'undefined') {
-        try {
-          const verifiedUser = await verifyFirebaseIdToken(token);
-          if (verifiedUser?.uid) {
-            verifiedUid = verifiedUser.uid;
-          } else {
-            secureLogger.warn('Token verification failed');
-          }
-        } catch (verifyErr) {
-          const isTimeout = verifyErr?.name === 'AbortError' || verifyErr?.name === 'TimeoutError';
-          secureLogger.error('Error verifying token:', isTimeout ? 'Timeout' : verifyErr);
+      try {
+        const verifiedUser = await authenticateApiRequest(req, res);
+        if (verifiedUser?.uid) {
+          verifiedUid = verifiedUser.uid;
+        } else {
+          secureLogger.warn('Token verification failed');
         }
+      } catch (verifyErr) {
+        const isTimeout = verifyErr?.name === 'AbortError' || verifyErr?.name === 'TimeoutError';
+        secureLogger.error('Error verifying token:', isTimeout ? 'Timeout' : verifyErr);
       }
     }
 

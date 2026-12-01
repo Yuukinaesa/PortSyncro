@@ -3,7 +3,7 @@
 // Does NOT import firebase-admin to avoid gRPC hanging on Vercel serverless (504 errors)
 
 import crypto from 'crypto';
-import { verifyFirebaseIdToken } from '../../lib/firebaseAdmin.js';
+import { authenticateApiRequest } from '../../lib/serverSession.js';
 import { secureLogger, RateLimiter } from '../../lib/security.js';
 
 const telegramLinkLimiter = new RateLimiter(60000, 20);
@@ -46,7 +46,7 @@ export default async function handler(req, res) {
 // ═══════════════════════════════════════════════════════════════
 
 async function handleCheckStatus(req, res) {
-  const uid = await verifyUserToken(req);
+  const uid = await verifyUserToken(req, res);
   if (!uid) return res.status(401).json({ error: 'Unauthorized' });
 
   try {
@@ -71,7 +71,7 @@ async function handleCheckStatus(req, res) {
 }
 
 async function handleGenerateCode(req, res) {
-  const uid = await verifyUserToken(req);
+  const uid = await verifyUserToken(req, res);
   if (!uid) return res.status(401).json({ error: 'Unauthorized' });
 
   if (!telegramLinkLimiter.isAllowed(`gen:${uid}`)) {
@@ -139,7 +139,7 @@ async function handleGenerateCode(req, res) {
 }
 
 async function handleUnlink(req, res) {
-  const uid = await verifyUserToken(req);
+  const uid = await verifyUserToken(req, res);
   if (!uid) return res.status(401).json({ error: 'Unauthorized' });
 
   try {
@@ -206,15 +206,12 @@ async function handleUnlink(req, res) {
 // AUTH: Verify Firebase ID Token via REST API
 // ═══════════════════════════════════════════════════════════════
 
-async function verifyUserToken(req) {
+async function verifyUserToken(req, res = null) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
 
-  const idToken = authHeader.split('Bearer ')[1];
-  if (!idToken || !idToken.trim()) return null;
-
   try {
-    const verified = await verifyFirebaseIdToken(idToken);
+    const verified = await authenticateApiRequest(req, res);
     return verified?.uid || null;
   } catch (error) {
     secureLogger.error('[TelegramLink] Auth error:', error?.name === 'AbortError' || error?.name === 'TimeoutError' ? 'Timeout' : error);

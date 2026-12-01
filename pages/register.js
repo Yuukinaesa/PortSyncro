@@ -7,6 +7,7 @@ import Link from 'next/link';
 import Head from 'next/head';
 import { useTheme } from '../lib/themeContext';
 import { useLanguage } from '../lib/languageContext';
+import { SESSION_STORAGE_NAME } from '../lib/sessionPolicy';
 import ThemeToggle from '../components/ThemeToggle';
 import LanguageToggle from '../components/LanguageToggle';
 import ProtectedRoute from '../components/ProtectedRoute';
@@ -46,6 +47,7 @@ export default function Register() {
     }
 
     try {
+      try { window.localStorage?.removeItem(SESSION_STORAGE_NAME); } catch { /* ignore */ }
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       sendEmailVerification(userCredential.user).catch(() => {});
       secureLogger.log("User registered successfully:", { uid: userCredential.user?.uid });

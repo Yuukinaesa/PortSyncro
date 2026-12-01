@@ -98,6 +98,11 @@ assert(allocContent.includes('Number.isFinite('), 'AssetAllocationModal must gua
 const authCtxContent = fs.readFileSync(path.resolve('lib/authContext.js'), 'utf8');
 assert(authCtxContent.includes('FORBIDDEN_OBJECT_KEYS'), 'authContext cleanUndefinedValues must filter prototype keys');
 assert(!authCtxContent.includes("require('crypto')"), 'authContext must not pull CJS require(crypto) into client bundles');
-console.log('✅ 5. Dialog a11y, Map aggregation, finite bounds, and authContext hardening verified.');
+assert(authCtxContent.includes('SESSION_ABSOLUTE_LIFETIME_MS'), 'authContext must enforce SESSION_ABSOLUTE_LIFETIME_MS');
+assert(authCtxContent.includes('SESSION_IDLE_TIMEOUT_MS'), 'authContext must enforce SESSION_IDLE_TIMEOUT_MS');
+
+const sessionPolicyContent = fs.readFileSync(path.resolve('lib/sessionPolicy.js'), 'utf8');
+assert(sessionPolicyContent.includes('7 * 24 * 60 * 60 * 1000'), 'sessionPolicy must set 7-day absolute lifetime');
+console.log('✅ 5. Dialog a11y, Map aggregation, finite bounds, and auth/session policy hardening verified.');
 
 console.log('\n🎉 ALL UI METRICS & I18N VERIFICATIONS PASSED 100%!');
