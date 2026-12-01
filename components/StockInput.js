@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLanguage } from '../lib/languageContext';
-import { normalizeNumberInput, validateIDXLots, formatUsdInput } from '../lib/utils';
+import { parseFinitePositive, validateIDXLots, formatUsdInput, MAX_FINITE_AMOUNT } from '../lib/utils';
 import { secureLogger } from './../lib/security';
 import { useAuth } from '../lib/authContext';
 
@@ -17,11 +17,25 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const { t } = useLanguage();
+  const abortControllerRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     setIsLoading(true);
     setError(null);
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       // Validate input
@@ -29,10 +43,9 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
         throw new Error(t('stockCodeAndLotRequired') || 'Kode saham dan jumlah diperlukan');
       }
 
-      const normalizedAmount = normalizeNumberInput(amount);
-      const amountNum = parseFloat(normalizedAmount);
+      const amountNum = parseFinitePositive(amount, { preferDecimalDot: market === 'US' });
 
-      if (isNaN(amountNum) || amountNum <= 0) {
+      if (amountNum === null) {
         throw new Error(t('invalidAmount') || 'Jumlah tidak valid');
       }
 
@@ -81,6 +94,7 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
 
       // Fetch current stock price
       const token = user ? await user.getIdToken() : null;
+      if (controller.signal.aborted || !isMountedRef.current) return;
       const response = await fetch('/api/prices', {
         method: 'POST',
         headers: {
@@ -92,7 +106,10 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
           crypto: [],
           exchangeRate: exchangeRate
         }),
+        signal: controller.signal,
       });
+
+      if (controller.signal.aborted || !isMountedRef.current) return;
 
       if (!response.ok) {
         if (response.status === 429) {
@@ -124,26 +141,34 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
       // If price not found, use user input or 0 (validate numeric inputs)
       let manualAvgPrice = 0;
       if (avgPrice && String(avgPrice).trim() !== '') {
-        const parsedAvg = parseFloat(normalizeNumberInput(avgPrice, { preferDecimalDot: market === 'US' }));
-        if (!Number.isFinite(parsedAvg) || parsedAvg < 0) {
+        const parsedAvg = parseFinitePositive(avgPrice, { preferDecimalDot: market === 'US', allowZero: true });
+        if (parsedAvg === null) {
           throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
         }
         manualAvgPrice = parsedAvg;
       }
 
       // Handle IDR manual price for US Stocks
-      if (market === 'US' && !manualAvgPrice && avgPriceIDR && exchangeRate && exchangeRate > 0) {
-        const idrPrice = parseFloat(normalizeNumberInput(avgPriceIDR));
-        if (!isNaN(idrPrice) && idrPrice > 0) {
-          manualAvgPrice = idrPrice / exchangeRate;
+      if (market === 'US' && !manualAvgPrice && avgPriceIDR && String(avgPriceIDR).trim() !== '' && exchangeRate && exchangeRate > 0) {
+        const idrPrice = parseFinitePositive(avgPriceIDR, { allowZero: true });
+        if (idrPrice === null) {
+          throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
+        }
+        if (idrPrice > 0) {
+          const usdFromIdr = idrPrice / exchangeRate;
+          if (!Number.isFinite(usdFromIdr) || usdFromIdr > MAX_FINITE_AMOUNT) {
+            throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
+          }
+          manualAvgPrice = usdFromIdr;
         }
       }
 
-      const parsedManualCurr = useManualCurrentPrice && manualCurrentPrice && String(manualCurrentPrice).trim() !== ''
-        ? parseFloat(normalizeNumberInput(manualCurrentPrice, { preferDecimalDot: market === 'US' }))
-        : null;
-      if (useManualCurrentPrice && manualCurrentPrice && (!Number.isFinite(parsedManualCurr) || parsedManualCurr <= 0)) {
-        throw new Error(t('invalidValue') || 'Harga manual saat ini tidak valid');
+      let parsedManualCurr = null;
+      if (useManualCurrentPrice && manualCurrentPrice && String(manualCurrentPrice).trim() !== '') {
+        parsedManualCurr = parseFinitePositive(manualCurrentPrice, { preferDecimalDot: market === 'US' });
+        if (parsedManualCurr === null) {
+          throw new Error(t('invalidValue') || 'Harga manual saat ini tidak valid');
+        }
       }
 
       if (!stockPrice) {
@@ -193,13 +218,20 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
       };
 
       secureLogger.log('Adding stock:', stock);
-      onAdd(stock);
-      setIsLoading(false);
-      onComplete();
+      await Promise.resolve(onAdd(stock));
+      if (isMountedRef.current) {
+        onComplete();
+      }
     } catch (error) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) return;
       secureLogger.error('Error adding stock:', error);
-      setError(error.message);
-      setIsLoading(false);
+      if (isMountedRef.current) {
+        setError(error.message);
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -309,10 +341,12 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
                     return;
                   }
 
-                  const numVal = parseFloat(normalizeNumberInput(val, { preferDecimalDot: true }));
-                  if (!isNaN(numVal)) {
+                  const numVal = parseFinitePositive(val, { preferDecimalDot: true, allowZero: true });
+                  if (numVal !== null) {
                     const idrVal = Math.round(numVal * exchangeRate);
-                    setAvgPriceIDR(idrVal.toString());
+                    if (Number.isFinite(idrVal)) {
+                      setAvgPriceIDR(idrVal.toString());
+                    }
                   }
                 }}
                 placeholder="Contoh: 150.50"
@@ -342,10 +376,12 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
                     return;
                   }
 
-                  const numVal = parseFloat(normalizeNumberInput(val));
-                  if (!isNaN(numVal)) {
+                  const numVal = parseFinitePositive(val, { allowZero: true });
+                  if (numVal !== null) {
                     const usdVal = numVal / exchangeRate;
-                    setAvgPrice(formatUsdInput(usdVal));
+                    if (Number.isFinite(usdVal)) {
+                      setAvgPrice(formatUsdInput(usdVal));
+                    }
                   }
                 }}
                 placeholder="Contoh: 2300000"

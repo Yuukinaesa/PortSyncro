@@ -337,11 +337,19 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
             {/* Reset Confirmation Modal */}
             {showResetConfirm && (
                 <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fadeIn">
-                    <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-2xl max-w-sm w-full relative animate-slideUp border border-red-100 dark:border-red-900/30">
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="reset-portfolio-modal-title"
+                        className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-2xl max-w-sm w-full relative animate-slideUp border border-red-100 dark:border-red-900/30"
+                    >
                         <button
+                            type="button"
+                            aria-label={t('close') || 'Close'}
                             onClick={() => {
                                 setShowResetConfirm(false);
                                 setResetInput('');
+                                setResetError('');
                             }}
                             className="absolute top-3 right-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                         >
@@ -353,7 +361,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                                 <FiAlertTriangle className="w-8 h-8" />
                             </div>
 
-                            <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            <h3 id="reset-portfolio-modal-title" className="text-lg font-bold text-gray-900 dark:text-white">
                                 {t('resetPortfolio') || 'Reset Portfolio'}?
                             </h3>
 
@@ -432,8 +440,15 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
             {/* iOS Prompt Modal */}
             {showIOSPrompt && (
                 <div className="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-fadeIn">
-                    <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-2xl max-w-sm w-full relative animate-slideUp">
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="ios-install-modal-title"
+                        className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-2xl max-w-sm w-full relative animate-slideUp"
+                    >
                         <button
+                            type="button"
+                            aria-label={t('close') || 'Close'}
                             onClick={() => setShowIOSPrompt(false)}
                             className="absolute top-3 right-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                         >
@@ -445,7 +460,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                                 <Image src="/img/mainlogo.png" alt="PortSyncro" width={48} height={48} className="w-12 h-12" />
                             </div>
 
-                            <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            <h3 id="ios-install-modal-title" className="text-lg font-bold text-gray-900 dark:text-white">
                                 Install PortSyncro
                             </h3>
 
@@ -478,8 +493,15 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
             {/* MacOS Prompt Modal */}
             {showMacOSPrompt && (
                 <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-fadeIn">
-                    <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-2xl max-w-sm w-full relative animate-slideUp">
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="macos-install-modal-title"
+                        className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-2xl max-w-sm w-full relative animate-slideUp"
+                    >
                         <button
+                            type="button"
+                            aria-label={t('close') || 'Close'}
                             onClick={() => setShowMacOSPrompt(false)}
                             className="absolute top-3 right-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                         >
@@ -491,7 +513,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                                 <Image src="/img/mainlogo.png" alt="PortSyncro" width={48} height={48} className="w-12 h-12" />
                             </div>
 
-                            <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            <h3 id="macos-install-modal-title" className="text-lg font-bold text-gray-900 dark:text-white">
                                 Install di Mac
                             </h3>
 
@@ -524,8 +546,15 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
             {/* Manual Install Prompt Modal (Windows/Linux/Android fallback) */}
             {showManualPrompt && (
                 <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-fadeIn">
-                    <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-2xl max-w-sm w-full relative animate-slideUp">
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="manual-install-modal-title"
+                        className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-2xl max-w-sm w-full relative animate-slideUp"
+                    >
                         <button
+                            type="button"
+                            aria-label={t('close') || 'Close'}
                             onClick={() => setShowManualPrompt(false)}
                             className="absolute top-3 right-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                         >
@@ -537,7 +566,7 @@ export default function SettingsModal({ isOpen, onClose, hideBalance, onToggleHi
                                 <Image src="/img/mainlogo.png" alt="PortSyncro" width={48} height={48} className="w-12 h-12" />
                             </div>
 
-                            <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            <h3 id="manual-install-modal-title" className="text-lg font-bold text-gray-900 dark:text-white">
                                 Install PortSyncro
                             </h3>
 

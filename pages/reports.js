@@ -51,6 +51,7 @@ ChartJS.register(
 );
 
 // Helper to clean undefined values for Firestore (Pure utility outside component)
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const cleanUndefinedValues = (obj) => {
     if (obj === null || obj === undefined) return null;
     if (Array.isArray(obj)) {
@@ -59,6 +60,7 @@ const cleanUndefinedValues = (obj) => {
     if (typeof obj === 'object') {
         const cleaned = {};
         for (const [key, value] of Object.entries(obj)) {
+            if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
             if (value !== undefined) {
                 cleaned[key] = cleanUndefinedValues(value);
             }

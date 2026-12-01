@@ -1,5 +1,6 @@
 
-import { calculatePositionFromTransactions, formatQuantity, formatNumber, normalizeNumberInput, formatCsvIDR, escapeCsvCell, calculateSafeGainPercent, formatUsdInput, formatIdxLotAmount, safeGetStorage, safeSetStorage } from '../lib/utils.js';
+import { calculatePositionFromTransactions, formatQuantity, formatNumber, normalizeNumberInput, formatCsvIDR, escapeCsvCell, calculateSafeGainPercent, formatUsdInput, formatIdxLotAmount, safeGetStorage, safeSetStorage, parseFinitePositive, MAX_FINITE_AMOUNT } from '../lib/utils.js';
+import refreshOptimizer from '../lib/refreshOptimizer.js';
 import assert from 'assert';
 
 console.log('\x1b[36m%s\x1b[0m', '🚀 STARTING STRICT LOGIC AUDIT (Using Actual Lib Code)');
@@ -227,6 +228,70 @@ runTest('Fractional IDX Lots & Safe Storage Guard', () => {
     assert.strictEqual(safeSetStorage('test', '1'), false); // window undefined in Node SSR
 });
 
+// 16. Strict Finite Input Bounds & Decimal/Currency Parsing
+runTest('Strict Finite Input Bounds (parseFinitePositive)', () => {
+    assert.strictEqual(parseFinitePositive('1e999'), null);
+    assert.strictEqual(parseFinitePositive('Infinity'), null);
+    assert.strictEqual(parseFinitePositive('-Infinity'), null);
+    assert.strictEqual(parseFinitePositive('NaN'), null);
+    assert.strictEqual(parseFinitePositive('-100', { allowZero: true }), null);
+    assert.strictEqual(parseFinitePositive(String(MAX_FINITE_AMOUNT + 1)), null);
+    assert.strictEqual(parseFinitePositive('0'), null);
+    assert.strictEqual(parseFinitePositive('0', { allowZero: true }), 0);
+    assert.strictEqual(parseFinitePositive('Rp 1.500.000'), 1500000);
+    assert.strictEqual(parseFinitePositive('1.234', { preferDecimalDot: true }), 1.234);
+    assert.strictEqual(parseFinitePositive('1,234', { preferDecimalDot: true }), 1.234);
+    assert.strictEqual(parseFinitePositive('1.234'), 1234);
+});
+
+async function runAsyncTest(name, fn) {
+    try {
+        await fn();
+        console.log(`\x1b[32m✅ ${name} PASSED\x1b[0m`);
+    } catch (error) {
+        console.log(`\x1b[31m❌ ${name} FAILED: ${error.message}\x1b[0m`);
+        failedTests++;
+    }
+}
+
+// 17. RefreshOptimizer Deferred Queue Drain & Timer Reset
+await runAsyncTest('RefreshOptimizer Deferred Queue Drain & Timer Reset', async () => {
+    const origInterval = refreshOptimizer.minRefreshInterval;
+    const origBackoff = refreshOptimizer.rateLimitBackoff;
+    refreshOptimizer.reset();
+    refreshOptimizer.minRefreshInterval = 30;
+    refreshOptimizer.rateLimitBackoff = 60;
+
+    try {
+        let calls = [];
+        await refreshOptimizer.triggerRefresh(async () => { calls.push('first'); });
+        assert.deepStrictEqual(calls, ['first']);
+
+        // Trigger during cooldown -> must auto-drain both queued calls sequentially without manual re-trigger
+        await refreshOptimizer.triggerRefresh(async () => { calls.push('second'); });
+        await refreshOptimizer.triggerRefresh(async () => { calls.push('third'); });
+        assert.strictEqual(refreshOptimizer.getStatus().queueLength, 2);
+
+        await new Promise((r) => setTimeout(r, 120));
+        assert.deepStrictEqual(calls, ['first', 'second', 'third']);
+        assert.strictEqual(refreshOptimizer.getStatus().queueLength, 0);
+
+        // Verify reset cancels pending deferred drain and resets rateLimitHit
+        refreshOptimizer.markRateLimitHit();
+        let leaked = false;
+        refreshOptimizer.queueRefresh(async () => { leaked = true; });
+        assert.strictEqual(refreshOptimizer.getStatus().queueLength, 1);
+        refreshOptimizer.reset();
+        assert.strictEqual(refreshOptimizer.rateLimitHit, false);
+        assert.strictEqual(refreshOptimizer.getStatus().queueLength, 0);
+        await new Promise((r) => setTimeout(r, 90));
+        assert.strictEqual(leaked, false);
+    } finally {
+        refreshOptimizer.minRefreshInterval = origInterval;
+        refreshOptimizer.rateLimitBackoff = origBackoff;
+        refreshOptimizer.reset();
+    }
+});
 
 if (failedTests === 0) {
     console.log('\n\x1b[32m🎉 ALL STRICT LOGIC TESTS PASSED\x1b[0m');

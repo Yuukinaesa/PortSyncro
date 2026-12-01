@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLanguage } from '../lib/languageContext';
-import { normalizeNumberInput, formatUsdInput } from '../lib/utils';
+import { parseFinitePositive, formatUsdInput, MAX_FINITE_AMOUNT } from '../lib/utils';
 import { secureLogger } from './../lib/security';
 import { useAuth } from '../lib/authContext';
 
@@ -16,10 +16,21 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const { t } = useLanguage();
+  const abortControllerRef = useRef(null);
+  const isMountedRef = useRef(true);
 
-  const fetchCryptoPrice = async (symbol) => {
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const fetchCryptoPrice = async (symbol, signal) => {
     try {
       const token = user ? await user.getIdToken() : null;
+      if (signal?.aborted || !isMountedRef.current) return null;
       // Use the same API endpoint as the main price fetching system
       const response = await fetch('/api/prices', {
         method: 'POST',
@@ -32,6 +43,7 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
           crypto: [symbol],
           exchangeRate: exchangeRate
         }),
+        signal,
       });
 
       if (!response.ok) {
@@ -49,6 +61,9 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
 
       throw new Error(t('noPriceDataAvailable'));
     } catch (error) {
+      if (error?.name === 'AbortError' || signal?.aborted) {
+        throw error;
+      }
       secureLogger.error('Error fetching crypto price:', error);
       throw error;
     }
@@ -56,8 +71,12 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     setIsLoading(true);
     setError(null);
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       if (!symbol) {
@@ -65,9 +84,8 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
       }
 
       // Validasi jumlah (preserve 3-digit fractional decimals like 1.234 ETH)
-      const normalizedAmount = normalizeNumberInput(amount, { preferDecimalDot: true });
-      const amountValue = parseFloat(normalizedAmount);
-      if (isNaN(amountValue) || amountValue <= 0) {
+      const amountValue = parseFinitePositive(amount, { preferDecimalDot: true });
+      if (amountValue === null) {
         throw new Error(t('enterValidAmount'));
       }
 
@@ -96,33 +114,43 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
       let isManualAsset = false;
 
       try {
-        price = await fetchCryptoPrice(symbol.toUpperCase());
+        price = await fetchCryptoPrice(normalizedSymbol, controller.signal);
       } catch (e) {
+        if (e?.name === 'AbortError' || controller.signal.aborted) return;
         secureLogger.warn('Could not fetch crypto price, using 0 or manual', e);
       }
+      if (controller.signal.aborted || !isMountedRef.current) return;
 
       let manualAvgPrice = 0;
       if (avgPrice && String(avgPrice).trim() !== '') {
-        const parsedAvg = parseFloat(normalizeNumberInput(avgPrice, { preferDecimalDot: true }));
-        if (!Number.isFinite(parsedAvg) || parsedAvg < 0) {
+        const parsedAvg = parseFinitePositive(avgPrice, { preferDecimalDot: true, allowZero: true });
+        if (parsedAvg === null) {
           throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
         }
         manualAvgPrice = parsedAvg;
       }
 
       // If avgPriceIDR is provided and valid, calculate manualAvgPrice (USD)
-      if (!manualAvgPrice && avgPriceIDR && exchangeRate && exchangeRate > 0) {
-        const idrPrice = parseFloat(normalizeNumberInput(avgPriceIDR));
-        if (!isNaN(idrPrice) && idrPrice > 0) {
-          manualAvgPrice = idrPrice / exchangeRate;
+      if (!manualAvgPrice && avgPriceIDR && String(avgPriceIDR).trim() !== '' && exchangeRate && exchangeRate > 0) {
+        const idrPrice = parseFinitePositive(avgPriceIDR, { allowZero: true });
+        if (idrPrice === null) {
+          throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
+        }
+        if (idrPrice > 0) {
+          const usdFromIdr = idrPrice / exchangeRate;
+          if (!Number.isFinite(usdFromIdr) || usdFromIdr > MAX_FINITE_AMOUNT) {
+            throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
+          }
+          manualAvgPrice = usdFromIdr;
         }
       }
 
-      const parsedManualCurr = useManualCurrentPrice && manualCurrentPrice && String(manualCurrentPrice).trim() !== ''
-        ? parseFloat(normalizeNumberInput(manualCurrentPrice, { preferDecimalDot: true }))
-        : null;
-      if (useManualCurrentPrice && manualCurrentPrice && (!Number.isFinite(parsedManualCurr) || parsedManualCurr <= 0)) {
-        throw new Error(t('invalidValue') || 'Harga manual saat ini tidak valid');
+      let parsedManualCurr = null;
+      if (useManualCurrentPrice && manualCurrentPrice && String(manualCurrentPrice).trim() !== '') {
+        parsedManualCurr = parseFinitePositive(manualCurrentPrice, { preferDecimalDot: true });
+        if (parsedManualCurr === null) {
+          throw new Error(t('invalidValue') || 'Harga manual saat ini tidak valid');
+        }
       }
 
       // Logic for Manual Asset fallback
@@ -145,7 +173,7 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
 
       // Create crypto object with current price
       const crypto = {
-        symbol: symbol.toUpperCase(),
+        symbol: normalizedSymbol,
         amount: amountValue,
         price: price, // Current Price
         avgPrice: manualAvgPrice || price, // Avg Price (Cost Basis)
@@ -160,19 +188,26 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
       };
 
       secureLogger.log('Adding crypto with current price:', crypto);
-      onAdd(crypto);
+      await Promise.resolve(onAdd(crypto));
 
-      setSymbol('');
-      setAmount('');
+      if (isMountedRef.current) {
+        setSymbol('');
+        setAmount('');
 
-      // Opsional: pindah ke tab portfolio setelah tambah
-      if (onComplete) onComplete();
+        // Opsional: pindah ke tab portfolio setelah tambah
+        if (onComplete) onComplete();
+      }
 
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
       secureLogger.error('Error in handleSubmit:', err);
-      setError(t('failedToAddCrypto', { error: err.message }));
+      if (isMountedRef.current) {
+        setError(t('failedToAddCrypto', { error: err.message }));
+      }
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -251,10 +286,12 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
                   return;
                 }
 
-                const numVal = parseFloat(normalizeNumberInput(val, { preferDecimalDot: true }));
-                if (!isNaN(numVal)) {
+                const numVal = parseFinitePositive(val, { preferDecimalDot: true, allowZero: true });
+                if (numVal !== null) {
                   const idrVal = Math.round(numVal * exchangeRate);
-                  setAvgPriceIDR(idrVal.toString());
+                  if (Number.isFinite(idrVal)) {
+                    setAvgPriceIDR(idrVal.toString());
+                  }
                 }
               }}
               placeholder="Contoh: 1500.50"
@@ -284,10 +321,12 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
                   return;
                 }
 
-                const numVal = parseFloat(normalizeNumberInput(val));
-                if (!isNaN(numVal)) {
+                const numVal = parseFinitePositive(val, { allowZero: true });
+                if (numVal !== null) {
                   const usdVal = numVal / exchangeRate;
-                  setAvgPrice(formatUsdInput(usdVal));
+                  if (Number.isFinite(usdVal)) {
+                    setAvgPrice(formatUsdInput(usdVal));
+                  }
                 }
               }}
               placeholder="Contoh: 15000000"

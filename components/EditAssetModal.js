@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import Modal from './Modal';
 import { useLanguage } from '../lib/languageContext';
-import { formatIDR, formatUSD, normalizeNumberInput } from '../lib/utils';
+import { formatIDR, formatUSD, normalizeNumberInput, parseFinitePositive } from '../lib/utils';
 import { FiRefreshCw, FiDollarSign, FiActivity, FiTrendingUp } from 'react-icons/fi';
 
 export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, exchangeRate, onPriceRefreshNeeded }) {
@@ -21,6 +21,7 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
     const [manualCurrentPriceIDR, setManualCurrentPriceIDR] = useState('');
     const [manualCurrentPriceUSD, setManualCurrentPriceUSD] = useState('');
     const [inputCurrency, setInputCurrency] = useState('NATIVE');
+    const [isSaving, setIsSaving] = useState(false);
     const [error, setError] = useState('');
 
     // Derived State for Display
@@ -30,6 +31,7 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
     useEffect(() => {
         if (asset && isOpen) {
             setError('');
+            setIsSaving(false);
             setTicker((type === 'stock' || type === 'cash' || type === 'gold') ? asset.ticker : asset.symbol);
             setBroker((type === 'stock' || type === 'gold') ? (asset.broker || '') : (type === 'crypto' ? (asset.exchange || '') : ''));
             setMarket(asset.market || 'IDX');
@@ -75,8 +77,8 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
 
     // Handle Avg Price Changes
     const handleAvgPriceChange = (val, currency) => {
-        const num = parseFloat(normalizeNumberInput(val, { preferDecimalDot: currency === 'USD' }));
-        if (isNaN(num)) {
+        const num = parseFinitePositive(val, { preferDecimalDot: currency === 'USD', allowZero: true });
+        if (num === null) {
             if (currency === 'IDR') setAvgPriceIDR(val);
             else setAvgPriceUSD(val);
             return;
@@ -85,25 +87,27 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
         if (currency === 'IDR') {
             setAvgPriceIDR(val);
             // Auto-calc USD
-            if (exchangeRate) setAvgPriceUSD((num / exchangeRate).toString());
+            const usdVal = exchangeRate ? num / exchangeRate : null;
+            if (usdVal !== null && Number.isFinite(usdVal)) setAvgPriceUSD(usdVal.toString());
             // If asset is IDR based, set main avgPrice
             if ((market === 'IDX' && type === 'stock') || type === 'gold') setAvgPrice(val);
             // If asset is USD based, calculate back
-            else if (exchangeRate) setAvgPrice((num / exchangeRate).toString());
+            else if (usdVal !== null && Number.isFinite(usdVal)) setAvgPrice(usdVal.toString());
         } else {
             setAvgPriceUSD(val);
             // Auto-calc IDR
-            if (exchangeRate) setAvgPriceIDR((num * exchangeRate).toString());
+            const idrVal = exchangeRate ? num * exchangeRate : null;
+            if (idrVal !== null && Number.isFinite(idrVal)) setAvgPriceIDR(idrVal.toString());
             // If asset is USD based, set main avgPrice
             if (type === 'crypto' || market === 'US') setAvgPrice(val);
             // If asset is IDR based (rare for USD input), calculate back
-            else if (exchangeRate) setAvgPrice((num * exchangeRate).toString());
+            else if (idrVal !== null && Number.isFinite(idrVal)) setAvgPrice(idrVal.toString());
         }
     };
 
     const handleManualPriceChange = (val, currency) => {
-        const num = parseFloat(normalizeNumberInput(val, { preferDecimalDot: currency === 'USD' }));
-        if (isNaN(num)) {
+        const num = parseFinitePositive(val, { preferDecimalDot: currency === 'USD', allowZero: true });
+        if (num === null) {
             if (currency === 'IDR') setManualCurrentPriceIDR(val);
             else setManualCurrentPriceUSD(val);
             return;
@@ -111,16 +115,18 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
 
         if (currency === 'IDR') {
             setManualCurrentPriceIDR(val);
-            if (exchangeRate) setManualCurrentPriceUSD((num / exchangeRate).toString());
+            const usdVal = exchangeRate ? num / exchangeRate : null;
+            if (usdVal !== null && Number.isFinite(usdVal)) setManualCurrentPriceUSD(usdVal.toString());
             // Set main state
             if ((market === 'IDX' && type === 'stock') || type === 'gold') setManualCurrentPrice(val);
-            else if (exchangeRate) setManualCurrentPrice((num / exchangeRate).toString());
+            else if (usdVal !== null && Number.isFinite(usdVal)) setManualCurrentPrice(usdVal.toString());
         } else {
             setManualCurrentPriceUSD(val);
-            if (exchangeRate) setManualCurrentPriceIDR((num * exchangeRate).toString());
+            const idrVal = exchangeRate ? num * exchangeRate : null;
+            if (idrVal !== null && Number.isFinite(idrVal)) setManualCurrentPriceIDR(idrVal.toString());
             // Set main state
             if (type === 'crypto' || market === 'US') setManualCurrentPrice(val);
-            else if (exchangeRate) setManualCurrentPrice((num * exchangeRate).toString());
+            else if (idrVal !== null && Number.isFinite(idrVal)) setManualCurrentPrice(idrVal.toString());
         }
     };
 
@@ -157,21 +163,22 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
 
     }, [amount, currentPrice, manualCurrentPrice, market, type, exchangeRate, asset]);
 
-    const handleSave = () => {
+    const handleSave = async () => {
+        if (isSaving) return;
         setError('');
         const isDecimalQty = type === 'crypto' || type === 'gold' || (type === 'stock' && market === 'US');
         const isUSDPrice = type === 'crypto' || (type === 'stock' && market === 'US');
-        const newAmount = parseFloat(normalizeNumberInput(amount, { preferDecimalDot: isDecimalQty }));
-        let newAvgPrice = parseFloat(normalizeNumberInput(avgPrice, { preferDecimalDot: isUSDPrice }));
+        const newAmount = parseFinitePositive(amount, { preferDecimalDot: isDecimalQty, allowZero: true });
+        let newAvgPrice = parseFinitePositive(avgPrice, { preferDecimalDot: isUSDPrice, allowZero: true });
 
         // Ensure we save the correct avgPrice based on market
         if ((market === 'IDX' && type === 'stock') || type === 'gold') {
-            newAvgPrice = parseFloat(normalizeNumberInput(avgPriceIDR));
+            newAvgPrice = parseFinitePositive(avgPriceIDR, { allowZero: true });
         } else if (type !== 'cash') {
-            newAvgPrice = parseFloat(normalizeNumberInput(avgPriceUSD, { preferDecimalDot: true }));
+            newAvgPrice = parseFinitePositive(avgPriceUSD, { preferDecimalDot: true, allowZero: true });
         }
 
-        if (!Number.isFinite(newAmount) || newAmount < 0) {
+        if (newAmount === null) {
             setError(t('invalidAmount') || 'Jumlah aset tidak valid');
             return;
         }
@@ -179,7 +186,7 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
             setError(t('invalidLotAmount') || 'Jumlah lot saham IDX wajib bilangan bulat');
             return;
         }
-        if (type !== 'cash' && (!Number.isFinite(newAvgPrice) || newAvgPrice < 0)) {
+        if (type !== 'cash' && newAvgPrice === null) {
             setError(t('invalidValue') || 'Harga rata-rata beli tidak valid');
             return;
         }
@@ -187,8 +194,10 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
         // Construct update object cleanly
         // IMPORTANT: When resetting to market, both useManualPrice and isManual must be false
         const isUsingManualPrice = Boolean(manualCurrentPrice && String(manualCurrentPrice).trim() !== '');
-        const parsedManualPrice = isUsingManualPrice ? parseFloat(normalizeNumberInput(manualCurrentPrice, { preferDecimalDot: isUSDPrice })) : null;
-        if (isUsingManualPrice && (!Number.isFinite(parsedManualPrice) || parsedManualPrice <= 0)) {
+        const parsedManualPrice = isUsingManualPrice
+            ? parseFinitePositive(manualCurrentPrice, { preferDecimalDot: isUSDPrice })
+            : null;
+        if (isUsingManualPrice && parsedManualPrice === null) {
             setError(t('invalidValue') || 'Harga manual saat ini harus berupa angka positif');
             return;
         }
@@ -213,14 +222,21 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
         if (type === 'crypto') delete updatedAsset.lots;
         if (type === 'stock') delete updatedAsset.amount;
 
-        onSave(updatedAsset);
+        setIsSaving(true);
+        try {
+            await Promise.resolve(onSave(updatedAsset));
 
-        // Trigger price refresh if callback is provided
-        if (onPriceRefreshNeeded) {
-            onPriceRefreshNeeded();
+            // Trigger price refresh if callback is provided
+            if (onPriceRefreshNeeded) {
+                onPriceRefreshNeeded();
+            }
+
+            onClose();
+        } catch (err) {
+            setError(err?.message || t('saveFailed') || 'Gagal menyimpan perubahan aset');
+        } finally {
+            setIsSaving(false);
         }
-
-        onClose();
     };
 
     const handleResetToMarket = () => {
@@ -426,10 +442,11 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
                 <button
                     type="button"
                     onClick={handleSave}
-                    className="w-full py-4 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-blue-900/20 active:scale-[0.98] flex items-center justify-center gap-2"
+                    disabled={isSaving}
+                    className="w-full py-4 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-blue-900/20 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] flex items-center justify-center gap-2"
                 >
                     <FiDollarSign className="w-5 h-5" />
-                    {t('saveChanges')}
+                    {isSaving ? (t('saving') || 'Menyimpan...') : t('saveChanges')}
                 </button>
 
             </div>

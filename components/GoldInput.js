@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useLanguage } from '../lib/languageContext';
-import { normalizeNumberInput } from '../lib/utils';
+import { parseFinitePositive } from '../lib/utils';
 import { secureLogger } from './../lib/security';
 import { useAuth } from '../lib/authContext';
 
@@ -21,30 +21,35 @@ export default function GoldInput({ onAdd, onComplete }) {
 
     // Fetch Gold Price on Mount or when Type changes
     useEffect(() => {
+        const controller = new AbortController();
         const fetchPrice = async () => {
             try {
                 const token = user ? await user.getIdToken() : null;
+                if (controller.signal.aborted) return;
                 const response = await fetch('/api/prices', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         ...(token && { 'Authorization': `Bearer ${token}` })
                     },
-                    body: JSON.stringify({ gold: true })
+                    body: JSON.stringify({ gold: true }),
+                    signal: controller.signal
                 });
 
-                if (response.ok) {
+                if (response.ok && !controller.signal.aborted) {
                     const data = await response.json();
-                    if (data.prices && data.prices.gold) {
+                    if (!controller.signal.aborted && data.prices && data.prices.gold) {
                         setFetchedPrice(data.prices.gold);
                     }
                 }
             } catch (e) {
+                if (e?.name === 'AbortError' || controller.signal.aborted) return;
                 secureLogger.error('Failed to fetch gold price estimate:', e);
             }
         };
 
         fetchPrice();
+        return () => controller.abort();
     }, [user]);
 
     const getEstimatedPrice = () => {
@@ -66,6 +71,7 @@ export default function GoldInput({ onAdd, onComplete }) {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (isLoading) return;
         setIsLoading(true);
         setError(null);
 
@@ -74,8 +80,8 @@ export default function GoldInput({ onAdd, onComplete }) {
                 throw new Error('Berat emas (gram) diperlukan');
             }
 
-            const weightNum = parseFloat(normalizeNumberInput(weight, { preferDecimalDot: true }));
-            if (isNaN(weightNum) || weightNum <= 0) {
+            const weightNum = parseFinitePositive(weight, { preferDecimalDot: true });
+            if (weightNum === null) {
                 throw new Error('Berat emas tidak valid');
             }
 
@@ -83,8 +89,12 @@ export default function GoldInput({ onAdd, onComplete }) {
             let finalPrice = 0;
 
             // Use manual price if provided
-            if (avgPrice) {
-                finalPrice = parseFloat(normalizeNumberInput(avgPrice));
+            if (avgPrice && String(avgPrice).trim() !== '') {
+                const parsedAvg = parseFinitePositive(avgPrice, { allowZero: true });
+                if (parsedAvg === null) {
+                    throw new Error('Harga beli tidak valid.');
+                }
+                finalPrice = parsedAvg;
             }
 
             // If no manual price, use fetched price
@@ -96,8 +106,19 @@ export default function GoldInput({ onAdd, onComplete }) {
                 throw new Error('Harga beli tidak valid. Masukkan harga manual jika data tidak tersedia.');
             }
 
-            // If Manual Current Price is used, use it. Otherwise use live estimated price.
-            const manualCurr = useManualCurrentPrice && manualCurrentPrice ? parseFloat(normalizeNumberInput(manualCurrentPrice)) : 0;
+            // If Manual Current Price is used, validate and use it. Otherwise use live estimated price.
+            let parsedManualCurr = null;
+            if (useManualCurrentPrice) {
+                if (!manualCurrentPrice || String(manualCurrentPrice).trim() === '') {
+                    throw new Error(t('invalidValue') || 'Harga manual saat ini tidak valid');
+                }
+                parsedManualCurr = parseFinitePositive(manualCurrentPrice);
+                if (parsedManualCurr === null) {
+                    throw new Error(t('invalidValue') || 'Harga manual saat ini tidak valid');
+                }
+            }
+
+            const manualCurr = parsedManualCurr || 0;
 
             // price = Current price for valuation (not purchase price!)
             // Priority: Manual current price > Estimated live price > Purchase price as last fallback
@@ -114,19 +135,19 @@ export default function GoldInput({ onAdd, onComplete }) {
                 currency: 'IDR',
                 market: 'Gold',
                 isManual: false, // isManual should not block live price updates - only useManualPrice should
-                broker: broker || (subtype === 'digital' ? 'Pegadaian' : 'Toko Emas'),
+                broker: broker.trim() || (subtype === 'digital' ? 'Pegadaian' : 'Toko Emas'),
                 addedAt: new Date().toISOString(),
                 useManualPrice: useManualCurrentPrice,
-                manualPrice: useManualCurrentPrice && manualCurrentPrice ? parseFloat(normalizeNumberInput(manualCurrentPrice)) : null,
+                manualPrice: parsedManualCurr,
             };
 
             secureLogger.log('Adding gold:', goldAsset);
-            onAdd(goldAsset);
-            setIsLoading(false);
+            await Promise.resolve(onAdd(goldAsset));
             onComplete();
         } catch (error) {
             secureLogger.error('Error adding gold:', error);
             setError(error.message);
+        } finally {
             setIsLoading(false);
         }
     };

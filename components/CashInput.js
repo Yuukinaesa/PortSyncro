@@ -1,26 +1,28 @@
 import { useState } from 'react';
 import { useLanguage } from '../lib/languageContext';
-import { normalizeNumberInput } from '../lib/utils';
+import { parseFinitePositive } from '../lib/utils';
 import { secureLogger } from './../lib/security';
 
 export default function CashInput({ onAdd, onComplete }) {
     const [ticker, setTicker] = useState('');
     const [amount, setAmount] = useState('');
+    const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState(null);
     const { t } = useLanguage();
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
+        if (isSubmitting) return;
+        setIsSubmitting(true);
         setError(null);
         try {
-            if (!ticker || !amount) {
+            if (!ticker.trim() || !amount) {
                 throw new Error(t('allFieldsRequired') || 'Semua kolom harus diisi');
             }
 
-            const normalizedAmount = normalizeNumberInput(amount);
-            const amountNum = parseFloat(normalizedAmount);
+            const amountNum = parseFinitePositive(amount, { allowZero: true });
 
-            if (isNaN(amountNum) || amountNum < 0) {
+            if (amountNum === null) {
                 throw new Error(t('invalidAmount') || 'Jumlah tidak valid');
             }
 
@@ -32,12 +34,14 @@ export default function CashInput({ onAdd, onComplete }) {
                 addedAt: new Date().toISOString()
             };
 
-            onAdd(cashAsset);
+            await Promise.resolve(onAdd(cashAsset));
             onComplete();
 
         } catch (error) {
             secureLogger.error('Error adding cash:', error);
             setError(error.message);
+        } finally {
+            setIsSubmitting(false);
         }
     };
 
@@ -54,6 +58,7 @@ export default function CashInput({ onAdd, onComplete }) {
                         value={ticker}
                         onChange={(e) => setTicker(e.target.value)}
                         placeholder="Contoh: BCA, GoPay, OVO"
+                        maxLength={40}
                         className="w-full px-4 py-3.5 bg-white dark:bg-[#0d1117] border border-gray-300 dark:border-gray-800 rounded-xl text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-green-600/50 focus:border-green-600 transition-all font-medium"
                         required
                     />
@@ -96,9 +101,10 @@ export default function CashInput({ onAdd, onComplete }) {
                 </button>
                 <button
                     type="submit"
-                    className="flex-1 px-4 py-3.5 bg-green-600 hover:bg-green-500 text-white rounded-xl transition-all duration-200 text-sm font-bold shadow-lg shadow-green-900/20 hover:shadow-green-900/40 active:scale-[0.98]"
+                    disabled={isSubmitting}
+                    className="flex-1 px-4 py-3.5 bg-green-600 hover:bg-green-500 text-white rounded-xl transition-all duration-200 text-sm font-bold shadow-lg shadow-green-900/20 disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-green-900/40 active:scale-[0.98]"
                 >
-                    {t('save') || 'Simpan'}
+                    {isSubmitting ? (t('saving') || 'Menyimpan...') : (t('save') || 'Simpan')}
                 </button>
             </div>
         </form>
