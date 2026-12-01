@@ -620,17 +620,15 @@ export default function Home() {
 
       secureLogger.log(`Fetching prices (Attempt ${retryAttempt}):`, requestData);
 
-      const token = currentUser ? await currentUser.getIdToken() : null;
       const currentRate = exchangeRateRef.current;
-
-      const response = await fetch(`/api/prices?_t=${Date.now()}`, {
+      const sendPricesRequest = async (idToken) => fetch(`/api/prices?_t=${Date.now()}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Cache-Control': 'no-cache, no-store, must-revalidate',
           'Pragma': 'no-cache',
           'Expires': '0',
-          ...(token && { 'Authorization': `Bearer ${token}` })
+          ...(idToken && { 'Authorization': `Bearer ${idToken}` })
         },
         body: JSON.stringify({
           ...requestData,
@@ -639,6 +637,17 @@ export default function Home() {
           timestamp: Date.now()
         }),
       });
+
+      const token = currentUser ? await currentUser.getIdToken() : null;
+      let response = await sendPricesRequest(token);
+
+      if (response.status === 401 && retryAttempt === 0 && currentUser) {
+        secureLogger.warn('Received 401 from /api/prices, forcing ID token refresh...');
+        const refreshedToken = await currentUser.getIdToken(true);
+        if (refreshedToken) {
+          response = await sendPricesRequest(refreshedToken);
+        }
+      }
 
       if (!response.ok) {
         if (response.status === 429) {
@@ -3679,8 +3688,22 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Right: Settings, User Profile, Logout */}
+            {/* Right: Live USD Chip, Settings, User Profile, Logout */}
             <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+
+              {/* Live USD/IDR Currency Indicator (Desktop) */}
+              <button
+                type="button"
+                onClick={handleRefreshExchangeRate}
+                className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 bg-gray-100/90 dark:bg-[#161b22] hover:bg-gray-200/80 dark:hover:bg-gray-800 rounded-xl text-xs font-mono text-gray-600 dark:text-gray-300 border border-gray-200/80 dark:border-gray-800 transition-all active:scale-95"
+                title={exchangeRate > 0 ? `1 USD ≈ ${formatIDR(exchangeRate)} (${language === 'en' ? 'Click to refresh USD rate' : 'Klik untuk perbarui kurs USD'})` : (language === 'en' ? 'Fetching live USD rate...' : 'Memuat kurs USD live...')}
+                aria-label={exchangeRate > 0 ? `1 USD equals ${formatIDR(exchangeRate)}` : 'Loading USD exchange rate'}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${exchangeRate > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400 animate-pulse'}`}></span>
+                <span className="font-semibold">
+                  1 USD ≈ {exchangeRate > 0 ? formatIDR(exchangeRate) : '...'}
+                </span>
+              </button>
 
               {/* Settings Button */}
               <button

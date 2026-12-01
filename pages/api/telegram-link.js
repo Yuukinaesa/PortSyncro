@@ -3,6 +3,7 @@
 // Does NOT import firebase-admin to avoid gRPC hanging on Vercel serverless (504 errors)
 
 import crypto from 'crypto';
+import { verifyFirebaseIdToken } from '../../lib/firebaseAdmin.js';
 import { secureLogger, RateLimiter } from '../../lib/security.js';
 
 const telegramLinkLimiter = new RateLimiter(60000, 20);
@@ -213,37 +214,10 @@ async function verifyUserToken(req) {
   if (!idToken || !idToken.trim()) return null;
 
   try {
-    const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
-    if (!apiKey) {
-      secureLogger.error('[TelegramLink] NEXT_PUBLIC_FIREBASE_API_KEY missing');
-      return null;
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-    try {
-      const res = await fetch(
-        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken }),
-          signal: controller.signal
-        }
-      );
-
-      if (res.ok) {
-        const data = await res.json();
-        const userRecord = data.users?.[0];
-        if (userRecord && !userRecord.disabled) return userRecord.localId;
-      }
-      return null;
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    const verified = await verifyFirebaseIdToken(idToken);
+    return verified?.uid || null;
   } catch (error) {
-    secureLogger.error('[TelegramLink] Auth error:', error.name === 'AbortError' ? 'Timeout' : error);
+    secureLogger.error('[TelegramLink] Auth error:', error?.name === 'AbortError' || error?.name === 'TimeoutError' ? 'Timeout' : error);
     return null;
   }
 }

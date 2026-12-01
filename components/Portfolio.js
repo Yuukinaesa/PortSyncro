@@ -924,8 +924,8 @@ export default function Portfolio({
       <div className={`flex lg:hidden flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 transition-all duration-300 ${isHeaderCollapsed ? 'hidden' : 'flex'}`}>
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 px-3 py-1.5 bg-white dark:bg-[#161b22] rounded-xl text-xs font-mono text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-800 shadow-sm">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="font-semibold">1 USD ≈ {getMasked(formatIDR(exchangeRate))}</span>
+            <span className={`w-2 h-2 rounded-full ${exchangeRate > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400 animate-pulse'}`}></span>
+            <span className="font-semibold">1 USD ≈ {exchangeRate > 0 ? getMasked(formatIDR(exchangeRate)) : '...'}</span>
           </div>
         </div>
       </div>
@@ -1043,7 +1043,10 @@ export default function Portfolio({
                 <span className="font-medium text-gray-600 dark:text-gray-300 truncate">{t('initialPorto') || 'Modal Awal + Kas'}:</span>
               </div>
               <div className="flex items-center gap-1 shrink-0 font-mono font-bold text-gray-900 dark:text-gray-100">
-                <span>{getMasked(formatIDR(initialPortoIDR))}</span>
+                <div className="flex flex-col items-end leading-tight">
+                  <span>{getMasked(formatIDR(initialPortoIDR))}</span>
+                  <span className="text-[10px] font-normal text-gray-400 dark:text-gray-500">{getMasked(formatUSD(initialPortoUSD))}</span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setIsMetricsGuideOpen(true)}
@@ -1364,6 +1367,9 @@ export default function Portfolio({
                   <span className="font-bold text-gray-900 dark:text-gray-100 text-xs">
                     {getMasked(formatIDR(displayedCostIDR))}
                   </span>
+                  <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                    {getMasked(formatUSD(displayedCostUSD))}
+                  </span>
                 </div>
                 <span className="text-gray-400 dark:text-gray-500 text-sm font-sans px-1">➔</span>
                 <div className="flex flex-col text-right">
@@ -1372,6 +1378,9 @@ export default function Portfolio({
                   </span>
                   <span className="font-bold text-gray-900 dark:text-gray-100 text-xs">
                     {getMasked(formatIDR(displayedInvestedValIDR))}
+                  </span>
+                  <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                    {getMasked(formatUSD(displayedInvestedValUSD))}
                   </span>
                 </div>
               </div>
@@ -1389,6 +1398,9 @@ export default function Portfolio({
                   <span className="font-bold text-emerald-600 dark:text-emerald-400 text-xs">
                     {getMasked(formatIDR(initialPortoIDR))}
                   </span>
+                  <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                    {getMasked(formatUSD(initialPortoUSD))}
+                  </span>
                 </div>
                 <span className="text-gray-400 dark:text-gray-500 text-sm font-sans px-1">➔</span>
                 <div className="flex flex-col text-right">
@@ -1397,6 +1409,9 @@ export default function Portfolio({
                   </span>
                   <span className="font-bold text-blue-600 dark:text-blue-400 text-xs">
                     {getMasked(formatIDR(totals.totalIDR))}
+                  </span>
+                  <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                    {getMasked(formatUSD(totals.totalUSD))}
                   </span>
                 </div>
               </div>

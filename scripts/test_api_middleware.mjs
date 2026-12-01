@@ -378,6 +378,105 @@ async function runTests() {
         passed++;
     }
 
+    // --- TEST 9: Cryptographic RS256 Firebase JWT Verification (Referrer-Restricted Browser Key Resilient) ---
+    {
+        const crypto = await import('crypto');
+        const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+            modulusLength: 2048,
+            publicKeyEncoding: { type: 'spki', format: 'pem' },
+            privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+        });
+
+        const signJwt = (headerObj, payloadObj) => {
+            const h = Buffer.from(JSON.stringify(headerObj)).toString('base64url');
+            const p = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+            const sig = crypto.createSign('RSA-SHA256').update(`${h}.${p}`).sign(privateKey, 'base64url');
+            return `${h}.${p}.${sig}`;
+        };
+
+        const prevProj = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+        process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = 'portfolio-94057';
+        const now = Math.floor(Date.now() / 1000);
+        const kid = `test-kid-${now}`;
+
+        // Simulate production: identitytoolkit rejects server calls with 403 referrer blocked, while Google x509 certs endpoint succeeds
+        global.fetch = async (url) => {
+            if (url.includes('securetoken@system.gserviceaccount.com')) {
+                return {
+                    ok: true,
+                    headers: { get: () => 'public, max-age=18000' },
+                    json: async () => ({ [kid]: publicKey })
+                };
+            }
+            if (url.includes('identitytoolkit')) {
+                return {
+                    ok: false,
+                    status: 403,
+                    json: async () => ({ error: { message: 'Requests from referer <empty> are blocked.' } })
+                };
+            }
+            return { ok: false };
+        };
+
+        try {
+            // 9a. Valid RS256 Firebase ID token succeeds even when browser API key returns 403
+            const validJwt = signJwt(
+                { alg: 'RS256', kid, typ: 'JWT' },
+                { aud: 'portfolio-94057', iss: 'https://securetoken.google.com/portfolio-94057', sub: 'uid_rs256_valid', iat: now - 10, exp: now + 3600 }
+            );
+            const resValidJwt = new MockRes();
+            await handler({
+                method: 'POST',
+                headers: { authorization: `Bearer ${validJwt}`, 'content-length': '50', 'x-real-ip': '198.51.100.210' },
+                body: { stocks: ['BBCA'] }
+            }, resValidJwt);
+            assertStatus('Valid RS256 JWT accepted when browser API key is referrer-blocked', resValidJwt, 200);
+
+            // 9b. Tampered RS256 JWT rejected with 401
+            const parts = validJwt.split('.');
+            const tamperedPayload = Buffer.from(JSON.stringify({
+                aud: 'portfolio-94057', iss: 'https://securetoken.google.com/portfolio-94057', sub: 'uid_attacker', iat: now - 10, exp: now + 3600
+            })).toString('base64url');
+            const tamperedJwt = `${parts[0]}.${tamperedPayload}.${parts[2]}`;
+            const resTampered = new MockRes();
+            await handler({
+                method: 'POST',
+                headers: { authorization: `Bearer ${tamperedJwt}`, 'content-length': '50', 'x-real-ip': '198.51.100.211' },
+                body: { stocks: ['BBCA'] }
+            }, resTampered);
+            assertStatus('Tampered RS256 JWT rejected with 401', resTampered, 401);
+
+            // 9c. Expired RS256 JWT rejected with 401
+            const expiredJwt = signJwt(
+                { alg: 'RS256', kid, typ: 'JWT' },
+                { aud: 'portfolio-94057', iss: 'https://securetoken.google.com/portfolio-94057', sub: 'uid_expired', iat: now - 7200, exp: now - 60 }
+            );
+            const resExpired = new MockRes();
+            await handler({
+                method: 'POST',
+                headers: { authorization: `Bearer ${expiredJwt}`, 'content-length': '50', 'x-real-ip': '198.51.100.212' },
+                body: { stocks: ['BBCA'] }
+            }, resExpired);
+            assertStatus('Expired RS256 JWT rejected with 401', resExpired, 401);
+
+            // 9d. Wrong audience JWT rejected with 401
+            const wrongAudJwt = signJwt(
+                { alg: 'RS256', kid, typ: 'JWT' },
+                { aud: 'other-firebase-project', iss: 'https://securetoken.google.com/other-firebase-project', sub: 'uid_other', iat: now - 10, exp: now + 3600 }
+            );
+            const resWrongAud = new MockRes();
+            await handler({
+                method: 'POST',
+                headers: { authorization: `Bearer ${wrongAudJwt}`, 'content-length': '50', 'x-real-ip': '198.51.100.213' },
+                body: { stocks: ['BBCA'] }
+            }, resWrongAud);
+            assertStatus('Wrong-project RS256 JWT rejected with 401', resWrongAud, 401);
+        } finally {
+            if (prevProj === undefined) delete process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+            else process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = prevProj;
+        }
+    }
+
     // --- REPORT ---
     global.fetch = originalFetch;
     console.log('\n==================================================');

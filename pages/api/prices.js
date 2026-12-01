@@ -1,5 +1,6 @@
 // pages/api/prices.js
 import { fetchStockPrices, fetchCryptoPrices, fetchGoldPrices } from '../../lib/fetchPrices.js';
+import { verifyFirebaseIdToken } from '../../lib/firebaseAdmin.js';
 import { getClientIp } from '../../lib/security.js';
 import { secureLogger, securityMonitor } from '../../lib/securityMonitoring.js';
 
@@ -103,7 +104,7 @@ export default async function handler(req, res) {
       });
     }
 
-    // AUTHENTICATION VERIFICATION
+    // AUTHENTICATION VERIFICATION (RS256 x509 cert verification + fallback)
     let verifiedUid = null;
     const authHeader = req.headers.authorization;
 
@@ -111,25 +112,11 @@ export default async function handler(req, res) {
       const token = authHeader.split('Bearer ')[1];
       if (token && token !== 'null' && token !== 'undefined') {
         try {
-          const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';
-
-          if (apiKey) {
-            const verifyResponse = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ idToken: token }),
-              signal: AbortSignal.timeout(5000)
-            });
-
-            if (verifyResponse.ok) {
-              const verifyData = await verifyResponse.json();
-              const userRecord = verifyData.users?.[0];
-              if (userRecord && !userRecord.disabled) {
-                verifiedUid = userRecord.localId;
-              }
-            } else {
-              secureLogger.warn('Token verification failed:', verifyResponse.status);
-            }
+          const verifiedUser = await verifyFirebaseIdToken(token);
+          if (verifiedUser?.uid) {
+            verifiedUid = verifiedUser.uid;
+          } else {
+            secureLogger.warn('Token verification failed');
           }
         } catch (verifyErr) {
           const isTimeout = verifyErr?.name === 'AbortError' || verifyErr?.name === 'TimeoutError';
