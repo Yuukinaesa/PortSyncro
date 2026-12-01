@@ -5,6 +5,7 @@ import { LanguageProvider } from '../lib/languageContext';
 import { PWAProvider } from '../lib/pwaContext';
 import ErrorBoundary from '../components/ErrorBoundary';
 import ConnectionStatus from '../components/ConnectionStatus';
+import EmailVerificationBanner from '../components/EmailVerificationBanner';
 import { useEffect } from 'react';
 import { checkAndCleanupSW } from '../lib/unregisterServiceWorker';
 import Head from 'next/head';
@@ -75,6 +76,7 @@ function MyApp({ Component, pageProps }) {
                 <meta name="format-detection" content="telephone=no" />
               </Head>
               <ConnectionStatus />
+              <EmailVerificationBanner />
               <Component {...pageProps} />
             </PWAProvider>
           </LanguageProvider>

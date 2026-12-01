@@ -4,7 +4,30 @@
 import { NextResponse } from 'next/server';
 import { secureLogger } from './lib/security';
 
-function applySecurityHeaders(response) {
+function buildCsp(nonce) {
+  const isDev = process.env.NODE_ENV === 'development';
+  const scriptSrc = isDev
+    ? `script-src 'self' 'unsafe-eval' 'unsafe-inline' https://www.gstatic.com https://www.googleapis.com https://apis.google.com https://storage.googleapis.com`
+    : `script-src 'self' 'nonce-${nonce}' https://www.gstatic.com https://www.googleapis.com https://apis.google.com https://storage.googleapis.com`;
+
+  return [
+    "default-src 'self'",
+    scriptSrc,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: https:",
+    "connect-src 'self' https://api.coingecko.com https://pro-api.coingecko.com https://query1.finance.yahoo.com https://query2.finance.yahoo.com https://min-api.cryptocompare.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebase.googleapis.com https://api.exchangerate-api.com https://v6.exchangerate-api.com https://api.fixer.io https://api.currencylayer.com https://api.frankfurter.app https://www.indogold.id https://www.google.com https://*.firebaseio.com https://*.firebase.com wss://*.firebaseio.com wss://*.firebase.com https://fonts.googleapis.com https://fonts.gstatic.com",
+    "worker-src 'self' blob:",
+    "frame-src 'none'",
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "upgrade-insecure-requests"
+  ].join('; ');
+}
+
+function applySecurityHeaders(response, cspValue = null) {
   response.headers.set('X-DNS-Prefetch-Control', 'off');
   response.headers.set('X-Download-Options', 'noopen');
   response.headers.set('X-Permitted-Cross-Domain-Policies', 'none');
@@ -13,6 +36,9 @@ function applySecurityHeaders(response) {
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
   response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  if (cspValue) {
+    response.headers.set('Content-Security-Policy', cspValue);
+  }
   return response;
 }
 
@@ -68,8 +94,16 @@ export function proxy(request) {
     return applySecurityHeaders(new NextResponse('Forbidden', { status: 403 }));
   }
 
-  // Security headers for all responses
-  const response = applySecurityHeaders(NextResponse.next());
+  // Generate per-request CSPRNG CSP nonce and forward to SSR Document
+  const nonce = btoa(crypto.randomUUID());
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-nonce', nonce);
+
+  // Security headers + nonce-enforced CSP (no 'unsafe-inline' in production script-src)
+  const response = applySecurityHeaders(
+    NextResponse.next({ request: { headers: requestHeaders } }),
+    buildCsp(nonce)
+  );
 
   // API request metadata & dev/prod audit log
   if (pathname.startsWith('/api/')) {

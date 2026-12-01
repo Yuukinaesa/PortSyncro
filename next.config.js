@@ -134,8 +134,8 @@ const nextConfig = {
                         key: 'Content-Security-Policy',
                         value: [
                             "default-src 'self'",
-                            // Remove 'unsafe-eval' in production for better security against XSS
-                            `script-src 'self' ${isDev ? "'unsafe-eval'" : ''} 'unsafe-inline' https://www.gstatic.com https://www.googleapis.com https://apis.google.com https://storage.googleapis.com`,
+                            // Remove 'unsafe-eval' and 'unsafe-inline' in production; proxy.js injects per-request CSP nonces
+                            `script-src 'self' ${isDev ? "'unsafe-eval' 'unsafe-inline'" : ''} https://www.gstatic.com https://www.googleapis.com https://apis.google.com https://storage.googleapis.com`,
                             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
                             "font-src 'self' https://fonts.gstatic.com data:",
                             "img-src 'self' data: https:",

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/router';
 import { auth } from '../lib/firebase';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
+import { createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
 import Link from 'next/link';
 import Head from 'next/head';
 import { useTheme } from '../lib/themeContext';
@@ -46,6 +46,7 @@ export default function Register() {
 
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      sendEmailVerification(userCredential.user).catch(() => {});
       secureLogger.log("User registered successfully:", userCredential.user);
       router.push('/');
     } catch (error) {
