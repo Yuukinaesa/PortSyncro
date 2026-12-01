@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLanguage } from '../lib/languageContext';
 import { parseFinitePositive } from '../lib/utils';
 import { secureLogger } from './../lib/security';
@@ -18,6 +18,14 @@ export default function GoldInput({ onAdd, onComplete }) {
     const [manualCurrentPrice, setManualCurrentPrice] = useState('');
 
     const { t } = useLanguage();
+    const isMountedRef = useRef(true);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
 
     // Fetch Gold Price on Mount or when Type changes
     useEffect(() => {
@@ -85,11 +93,12 @@ export default function GoldInput({ onAdd, onComplete }) {
                 throw new Error('Berat emas tidak valid');
             }
 
-            // Determine price
-            let finalPrice = 0;
+            // Determine purchase price (allow explicit 0 for gift/received gold)
+            let finalPrice = null;
+            const hasExplicitAvgPrice = avgPrice !== null && avgPrice !== undefined && String(avgPrice).trim() !== '';
 
             // Use manual price if provided
-            if (avgPrice && String(avgPrice).trim() !== '') {
+            if (hasExplicitAvgPrice) {
                 const parsedAvg = parseFinitePositive(avgPrice, { allowZero: true });
                 if (parsedAvg === null) {
                     throw new Error('Harga beli tidak valid.');
@@ -97,12 +106,12 @@ export default function GoldInput({ onAdd, onComplete }) {
                 finalPrice = parsedAvg;
             }
 
-            // If no manual price, use fetched price
-            if ((!finalPrice || finalPrice <= 0) && currentEstimatedPrice > 0) {
+            // If no manual price was provided, use fetched live price
+            if (finalPrice === null && currentEstimatedPrice > 0) {
                 finalPrice = currentEstimatedPrice;
             }
 
-            if (finalPrice <= 0) {
+            if (finalPrice === null || finalPrice < 0) {
                 throw new Error('Harga beli tidak valid. Masukkan harga manual jika data tidak tersedia.');
             }
 
@@ -143,12 +152,18 @@ export default function GoldInput({ onAdd, onComplete }) {
 
             secureLogger.log('Adding gold:', goldAsset);
             await Promise.resolve(onAdd(goldAsset));
-            onComplete();
+            if (isMountedRef.current) {
+                onComplete();
+            }
         } catch (error) {
             secureLogger.error('Error adding gold:', error);
-            setError(error.message);
+            if (isMountedRef.current) {
+                setError(error.message);
+            }
         } finally {
-            setIsLoading(false);
+            if (isMountedRef.current) {
+                setIsLoading(false);
+            }
         }
     };
 
@@ -281,7 +296,7 @@ export default function GoldInput({ onAdd, onComplete }) {
 
             {/* Error Display */}
             {error && (
-                <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4 flex items-center gap-3 animate-shake">
+                <div role="alert" aria-live="polite" className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4 flex items-center gap-3 animate-shake">
                     <svg className="h-5 w-5 text-red-600 dark:text-red-500 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
                         <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
                     </svg>

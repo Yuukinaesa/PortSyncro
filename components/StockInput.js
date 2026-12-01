@@ -138,8 +138,8 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
         }
       }
 
-      // If price not found, use user input or 0 (validate numeric inputs)
-      let manualAvgPrice = 0;
+      // If price not found, use user input or 0 (validate numeric inputs; preserve explicit 0 cost-basis)
+      let manualAvgPrice = null;
       if (avgPrice && String(avgPrice).trim() !== '') {
         const parsedAvg = parseFinitePositive(avgPrice, { preferDecimalDot: market === 'US', allowZero: true });
         if (parsedAvg === null) {
@@ -149,12 +149,14 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
       }
 
       // Handle IDR manual price for US Stocks
-      if (market === 'US' && !manualAvgPrice && avgPriceIDR && String(avgPriceIDR).trim() !== '' && exchangeRate && exchangeRate > 0) {
+      if (market === 'US' && manualAvgPrice === null && avgPriceIDR && String(avgPriceIDR).trim() !== '' && exchangeRate && exchangeRate > 0) {
         const idrPrice = parseFinitePositive(avgPriceIDR, { allowZero: true });
         if (idrPrice === null) {
           throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
         }
-        if (idrPrice > 0) {
+        if (idrPrice === 0) {
+          manualAvgPrice = 0;
+        } else {
           const usdFromIdr = idrPrice / exchangeRate;
           if (!Number.isFinite(usdFromIdr) || usdFromIdr > MAX_FINITE_AMOUNT) {
             throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
@@ -198,14 +200,16 @@ export default function StockInput({ onAdd, onComplete, exchangeRate }) {
         }
       }
 
+      const resolvedAvgPrice = manualAvgPrice !== null ? manualAvgPrice : stockPrice.price;
+
       // Create stock object
       const stock = {
         ticker: normalizedTicker,
         lots: finalLots,
         market: market, // Save market info!
-        price: stockPrice.price || manualAvgPrice,
-        avgPrice: manualAvgPrice || stockPrice.price, // Use manual input if available
-        currentPrice: stockPrice.price || manualAvgPrice,
+        price: stockPrice.price ?? resolvedAvgPrice,
+        avgPrice: resolvedAvgPrice,
+        currentPrice: stockPrice.price ?? resolvedAvgPrice,
         currency: stockPrice.currency || (market === 'IDX' ? 'IDR' : 'USD'),
         change: stockPrice.change || 0,
         changePercent: stockPrice.changePercent || 0,

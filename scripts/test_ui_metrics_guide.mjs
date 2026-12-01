@@ -129,6 +129,25 @@ const reportsContent = fs.readFileSync(path.resolve('pages/reports.js'), 'utf8')
 assert(reportsContent.includes('if (authLoading || !user)'), 'pages/reports.js must gate report chrome behind !authLoading && user');
 const protectedRouteContent = fs.readFileSync(path.resolve('components/ProtectedRoute.js'), 'utf8');
 assert(!protectedRouteContent.includes("if (authPage) {\n          router.push('/');"), 'ProtectedRoute must not redirect unauthenticated authPage timeout to /');
-console.log('✅ 5. Dialog a11y, Map aggregation, finite bounds, auth/session sync, and logout UI gates verified.');
+
+const editModalContent = fs.readFileSync(path.resolve('components/EditAssetModal.js'), 'utf8');
+assert(editModalContent.includes('initializedAssetKeyRef'), 'EditAssetModal must guard initialization with initializedAssetKeyRef to avoid background rate refresh resets');
+
+const stockInputContent = fs.readFileSync(path.resolve('components/StockInput.js'), 'utf8');
+assert(stockInputContent.includes('manualAvgPrice !== null'), 'StockInput must preserve explicit zero avgPrice rather than falling back via falsy ||');
+
+const cryptoInputContent = fs.readFileSync(path.resolve('components/CryptoInput.js'), 'utf8');
+assert(cryptoInputContent.includes('manualAvgPrice = null'), 'CryptoInput must track explicit null vs 0 manualAvgPrice');
+
+const goldInputContent = fs.readFileSync(path.resolve('components/GoldInput.js'), 'utf8');
+assert(goldInputContent.includes('finalPrice === null') && goldInputContent.includes('isMountedRef') && goldInputContent.includes('role="alert" aria-live="polite"'), 'GoldInput must preserve explicit 0 avgPrice, guard unmount state updates, and expose accessible error alerts');
+
+const cashInputContent = fs.readFileSync(path.resolve('components/CashInput.js'), 'utf8');
+assert(cashInputContent.includes('isMountedRef') && cashInputContent.includes('role="alert" aria-live="polite"'), 'CashInput must guard async unmount updates and expose accessible error alerts');
+
+const assetTableContent = fs.readFileSync(path.resolve('components/AssetTable.js'), 'utf8');
+assert(assetTableContent.includes('actionLockRef'), 'AssetTable must prevent duplicate sell/edit/delete submissions via actionLockRef');
+
+console.log('✅ 5. Dialog a11y, Map aggregation, finite bounds, auth/session sync, logout UI gates, and input/table guards verified.');
 
 console.log('\n🎉 ALL UI METRICS & I18N VERIFICATIONS PASSED 100%!');

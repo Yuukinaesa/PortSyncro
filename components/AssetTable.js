@@ -1,5 +1,5 @@
 // AssetTable.js
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useRef } from 'react';
 import { FiEdit2, FiTrash2, FiDollarSign } from 'react-icons/fi';
 import Modal from './Modal';
 import EditAssetModal from './EditAssetModal';
@@ -27,6 +27,7 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
 
   // Mobile Expanded State
   const [expandedGroups, setExpandedGroups] = useState({});
+  const actionLockRef = useRef(false);
 
   const { t, language } = useLanguage();
 
@@ -377,12 +378,18 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
       }
     }
 
-    // Execute sell directly - the Sell Modal IS the confirmation
-    const assetId = (type === 'stock' || type === 'cash' || type === 'gold') ? asset.ticker : asset.symbol;
-    onSell(assetId, asset, amountToSell);
-    setSellingIndex(null);
-    setSellingAsset(null);
-    setConfirmModal(null);
+    // Execute sell directly - guard against double-click submission
+    if (actionLockRef.current) return;
+    actionLockRef.current = true;
+    try {
+      const assetId = (type === 'stock' || type === 'cash' || type === 'gold') ? asset.ticker : asset.symbol;
+      onSell(assetId, asset, amountToSell);
+      setSellingIndex(null);
+      setSellingAsset(null);
+      setConfirmModal(null);
+    } finally {
+      actionLockRef.current = false;
+    }
   };
 
   const handleCancelSell = () => {
@@ -446,11 +453,17 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
           message: `Apakah Anda yakin ingin mengubah jumlah menjadi ${amount}?`,
           type: 'warning',
           onConfirm: () => {
-            // Only execute update AFTER user confirms
-            onUpdate(id, updatedAsset);
-            setEditingAmountIndex(null);
-            setNewAmount('');
-            setConfirmModal(null);
+            if (actionLockRef.current) return;
+            actionLockRef.current = true;
+            try {
+              // Only execute update AFTER user confirms
+              onUpdate(id, updatedAsset);
+              setEditingAmountIndex(null);
+              setNewAmount('');
+              setConfirmModal(null);
+            } finally {
+              actionLockRef.current = false;
+            }
           },
           onCancel: () => {
             setConfirmModal(null);
@@ -476,9 +489,15 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
       message: t('confirmDeleteAsset', { asset: assetName }),
       type: 'warning',
       onConfirm: () => {
-        const assetId = (type === 'stock' || type === 'cash' || type === 'gold') ? asset.ticker : asset.symbol;
-        onDelete(assetId, asset);
-        setConfirmModal(null);
+        if (actionLockRef.current) return;
+        actionLockRef.current = true;
+        try {
+          const assetId = (type === 'stock' || type === 'cash' || type === 'gold') ? asset.ticker : asset.symbol;
+          onDelete(assetId, asset);
+          setConfirmModal(null);
+        } finally {
+          actionLockRef.current = false;
+        }
       },
       onCancel: () => setConfirmModal(null)
     });
@@ -792,19 +811,20 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
                           {/* AKSI */}
                           <td className="px-4 py-4 text-center">
                             {!isSummary && (
-                              <div className="flex justify-center gap-2">
-                                {onUpdate && <button onClick={() => openEditModal(asset)} className="text-gray-400 hover:text-gray-900 dark:text-gray-500 dark:hover:text-white p-1" title={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')} aria-label={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')}><FiEdit2 size={14} /></button>}
+                              <div className="flex justify-center gap-1">
+                                {onUpdate && <button type="button" onClick={() => openEditModal(asset)} className="text-gray-400 hover:text-gray-900 dark:text-gray-500 dark:hover:text-white p-2 rounded-lg" title={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')} aria-label={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')}><FiEdit2 size={14} /></button>}
                                 {onSell && (
                                   <button
+                                    type="button"
                                     onClick={() => handleSellClick(idx, asset)}
-                                    className="text-gray-400 hover:text-green-600 dark:text-gray-500 dark:hover:text-green-500 p-1"
+                                    className="text-gray-400 hover:text-green-600 dark:text-gray-500 dark:hover:text-green-500 p-2 rounded-lg"
                                     title={t('sell') || (language === 'en' ? 'Sell' : 'Jual')}
                                     aria-label={t('sell') || (language === 'en' ? 'Sell' : 'Jual')}
                                   >
                                     <FiDollarSign size={14} />
                                   </button>
                                 )}
-                                {onDelete && <button onClick={() => handleDeleteClick(idx, asset)} className="text-gray-400 hover:text-red-600 dark:text-gray-500 dark:hover:text-red-500 p-1" title={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')} aria-label={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')}><FiTrash2 size={14} /></button>}
+                                {onDelete && <button type="button" onClick={() => handleDeleteClick(idx, asset)} className="text-gray-400 hover:text-red-600 dark:text-gray-500 dark:hover:text-red-500 p-2 rounded-lg" title={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')} aria-label={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')}><FiTrash2 size={14} /></button>}
                               </div>
                             )}
                           </td>
@@ -813,9 +833,9 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
 
                       {type === 'cash' && (
                         <td className="px-4 py-4 text-center">
-                          <div className="flex justify-center gap-2">
-                            {onUpdate && <button onClick={() => openEditModal(asset)} className="text-gray-500 hover:text-white p-1" title={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')} aria-label={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')}><FiEdit2 size={14} /></button>}
-                            {onDelete && <button onClick={() => handleDeleteClick(idx, asset)} className="text-gray-400 hover:text-red-600 dark:text-gray-500 dark:hover:text-red-500 p-1" title={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')} aria-label={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')}><FiTrash2 size={14} /></button>}
+                          <div className="flex justify-center gap-1">
+                            {onUpdate && <button type="button" onClick={() => openEditModal(asset)} className="text-gray-500 hover:text-white p-2 rounded-lg" title={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')} aria-label={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')}><FiEdit2 size={14} /></button>}
+                            {onDelete && <button type="button" onClick={() => handleDeleteClick(idx, asset)} className="text-gray-400 hover:text-red-600 dark:text-gray-500 dark:hover:text-red-500 p-2 rounded-lg" title={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')} aria-label={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')}><FiTrash2 size={14} /></button>}
                           </div>
                         </td>
                       )}
@@ -1000,6 +1020,7 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
                       <>
                         {onUpdate && (
                           <button
+                            type="button"
                             onClick={() => type === 'cash' ? handleEditAmount(uniqueId, asset) : openEditModal(asset)}
                             className="p-2.5 bg-gray-100 dark:bg-[#0d1117] hover:bg-gray-200 dark:hover:bg-gray-800 rounded-xl text-blue-600 dark:text-blue-400 border border-gray-200 dark:border-gray-800 transition-colors active:scale-95"
                             title={t('edit') || (language === 'en' ? 'Edit' : 'Ubah')}
@@ -1010,6 +1031,7 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
                         )}
                         {onDelete && (
                           <button
+                            type="button"
                             onClick={() => handleDeleteClick(uniqueId, asset)}
                             className="p-2.5 bg-gray-100 dark:bg-[#0d1117] hover:bg-gray-200 dark:hover:bg-gray-800 rounded-xl text-red-600 dark:text-red-500 border border-gray-200 dark:border-gray-800 transition-colors active:scale-95"
                             title={t('delete') || (language === 'en' ? 'Delete' : 'Hapus')}
@@ -1043,8 +1065,8 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
                             Est. Total Aset: {formatIDR(parseFloat(normalizeNumberInput(newAmount)) || 0)}
                           </p>
                           <div className="flex justify-end gap-2">
-                            <button onClick={() => handleSaveAmount(uniqueId, asset)} className="text-[10px] bg-green-600 px-2 py-1 rounded text-white">Save</button>
-                            <button onClick={handleCancelEditAmount} className="text-[10px] bg-gray-600 px-2 py-1 rounded text-white">Cancel</button>
+                            <button type="button" onClick={() => handleSaveAmount(uniqueId, asset)} className="text-[10px] bg-green-600 px-2 py-1 rounded text-white">Save</button>
+                            <button type="button" onClick={handleCancelEditAmount} className="text-[10px] bg-gray-600 px-2 py-1 rounded text-white">Cancel</button>
                           </div>
                         </div>
                       ) : (
@@ -1143,6 +1165,7 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
                 {/* Sell Button - only on individual/child assets, not summary */}
                 {!isSummary && onSell && (
                   <button
+                    type="button"
                     onClick={() => handleSellClick(uniqueId, asset)}
                     className="w-full mt-3 py-3.5 bg-gray-100 dark:bg-[#1f2937] hover:bg-gray-200 dark:hover:bg-[#374151] text-gray-700 dark:text-gray-200 rounded-xl flex items-center justify-center gap-2 text-sm font-bold border border-gray-300 dark:border-gray-700 transition-all hover:border-gray-400 dark:hover:border-gray-600 active:scale-95 shadow-sm"
                   >
@@ -1214,8 +1237,8 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
             <div className="mb-6"><p className="text-gray-700 dark:text-gray-200">{confirmModal.message}</p></div>
             {confirmModal.onConfirm && (
               <div className="flex justify-end gap-3 mt-6">
-                <button onClick={confirmModal.onCancel || (() => setConfirmModal(null))} className="px-6 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 hover:bg-gray-200 dark:bg-[#0d1117] dark:hover:bg-gray-800 rounded-xl transition-colors">{t('cancel') || 'Batal'}</button>
-                <button onClick={confirmModal.onConfirm} className={`px-6 py-3 text-sm font-medium text-white rounded-xl shadow-lg transition-transform active:scale-95 ${confirmModal.type === 'error' ? 'bg-red-600 hover:bg-red-500 shadow-red-500/20' : 'bg-amber-600 hover:bg-amber-500 shadow-amber-500/20'}`}>{t('confirm') || 'Konfirmasi'}</button>
+                <button type="button" onClick={confirmModal.onCancel || (() => setConfirmModal(null))} className="px-6 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 hover:bg-gray-200 dark:bg-[#0d1117] dark:hover:bg-gray-800 rounded-xl transition-colors">{t('cancel') || 'Batal'}</button>
+                <button type="button" onClick={confirmModal.onConfirm} className={`px-6 py-3 text-sm font-medium text-white rounded-xl shadow-lg transition-transform active:scale-95 ${confirmModal.type === 'error' ? 'bg-red-600 hover:bg-red-500 shadow-red-500/20' : 'bg-amber-600 hover:bg-amber-500 shadow-amber-500/20'}`}>{t('confirm') || 'Konfirmasi'}</button>
               </div>
             )}
           </Modal>
@@ -1283,10 +1306,10 @@ export default function AssetTable({ assets, prices, exchangeRate, type, onUpdat
               )}
 
               <div className="flex justify-end gap-3 pt-2">
-                <button onClick={handleCancelSell} className="px-5 py-2.5 text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white bg-gray-100 hover:bg-gray-200 dark:bg-[#0d1117] dark:hover:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-800 transition-colors font-medium">
+                <button type="button" onClick={handleCancelSell} className="px-5 py-2.5 text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white bg-gray-100 hover:bg-gray-200 dark:bg-[#0d1117] dark:hover:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-800 transition-colors font-medium">
                   {t('cancel')}
                 </button>
-                <button onClick={() => handleSaveSell(sellingIndex, sellingAsset)} className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl shadow-lg shadow-amber-900/20 font-bold transition-all active:scale-95">
+                <button type="button" onClick={() => handleSaveSell(sellingIndex, sellingAsset)} className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl shadow-lg shadow-amber-900/20 font-bold transition-all active:scale-95">
                   {t('confirmSell') || 'Confirm Sell'}
                 </button>
               </div>

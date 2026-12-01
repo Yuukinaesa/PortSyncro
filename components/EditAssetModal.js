@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Modal from './Modal';
 import { useLanguage } from '../lib/languageContext';
 import { formatIDR, formatUSD, normalizeNumberInput, parseFinitePositive } from '../lib/utils';
@@ -15,63 +15,68 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
     const [avgPrice, setAvgPrice] = useState(''); // Native Avg Price
     const [avgPriceIDR, setAvgPriceIDR] = useState(''); // Calculated/Input IDR
     const [avgPriceUSD, setAvgPriceUSD] = useState(''); // Calculated/Input USD
-    const [note, setNote] = useState('');
     const [currentPrice, setCurrentPrice] = useState(0);
     const [manualCurrentPrice, setManualCurrentPrice] = useState('');
     const [manualCurrentPriceIDR, setManualCurrentPriceIDR] = useState('');
     const [manualCurrentPriceUSD, setManualCurrentPriceUSD] = useState('');
-    const [inputCurrency, setInputCurrency] = useState('NATIVE');
     const [isSaving, setIsSaving] = useState(false);
     const [error, setError] = useState('');
+    const initializedAssetKeyRef = useRef(null);
 
     // Derived State for Display
     const [totalValueIDR, setTotalValueIDR] = useState(0);
 
-    // Initialize form when asset changes
+    // Initialize form ONLY when modal opens or active asset changes (prevents wiping edits on background exchangeRate updates)
     useEffect(() => {
-        if (asset && isOpen) {
-            setError('');
-            setIsSaving(false);
-            setTicker((type === 'stock' || type === 'cash' || type === 'gold') ? asset.ticker : asset.symbol);
-            setBroker((type === 'stock' || type === 'gold') ? (asset.broker || '') : (type === 'crypto' ? (asset.exchange || '') : ''));
-            setMarket(asset.market || 'IDX');
+        if (!isOpen) {
+            initializedAssetKeyRef.current = null;
+            return;
+        }
+        if (!asset) return;
+        const assetKey = `${type}:${asset.id || asset.ticker || asset.symbol || ''}:${asset.broker || asset.exchange || ''}`;
+        if (initializedAssetKeyRef.current === assetKey) return;
+        initializedAssetKeyRef.current = assetKey;
 
-            const qty = type === 'stock' ? asset.lots : asset.amount;
-            setAmount(qty ? qty.toString() : '');
+        setError('');
+        setIsSaving(false);
+        setTicker((type === 'stock' || type === 'cash' || type === 'gold') ? asset.ticker : asset.symbol);
+        setBroker((type === 'stock' || type === 'gold') ? (asset.broker || '') : (type === 'crypto' ? (asset.exchange || '') : ''));
+        setMarket(asset.market || 'IDX');
 
-            // Initialize Avg Prices
-            const price = parseFloat(asset.avgPrice) || 0;
-            setAvgPrice(price.toString());
+        const qty = type === 'stock' ? asset.lots : asset.amount;
+        setAmount(qty ? qty.toString() : '');
 
-            // Determine Native Currency of Asset
-            const isUSD = type === 'crypto' || (type === 'stock' && asset.market === 'US');
+        // Initialize Avg Prices
+        const price = parseFloat(asset.avgPrice) || 0;
+        setAvgPrice(price.toString());
 
+        // Determine Native Currency of Asset
+        const isUSD = type === 'crypto' || (type === 'stock' && asset.market === 'US');
+
+        if (isUSD) {
+            setAvgPriceUSD(price.toString());
+            setAvgPriceIDR(exchangeRate ? (price * exchangeRate).toString() : '0');
+        } else {
+            setAvgPriceIDR(price.toString());
+            setAvgPriceUSD(exchangeRate ? (price / exchangeRate).toString() : '0');
+        }
+
+        setCurrentPrice(asset.currentPrice || 0);
+
+        // Load manual price if asset uses manual pricing
+        if (asset.useManualPrice && asset.manualPrice) {
+            setManualCurrentPrice(asset.manualPrice.toString());
             if (isUSD) {
-                setAvgPriceUSD(price.toString());
-                setAvgPriceIDR(exchangeRate ? (price * exchangeRate).toString() : '0');
+                setManualCurrentPriceUSD(asset.manualPrice.toString());
+                setManualCurrentPriceIDR(exchangeRate ? (asset.manualPrice * exchangeRate).toString() : '0');
             } else {
-                setAvgPriceIDR(price.toString());
-                setAvgPriceUSD(exchangeRate ? (price / exchangeRate).toString() : '0');
+                setManualCurrentPriceIDR(asset.manualPrice.toString());
+                setManualCurrentPriceUSD(exchangeRate ? (asset.manualPrice / exchangeRate).toString() : '0');
             }
-
-            setCurrentPrice(asset.currentPrice || 0);
-
-            // Load manual price if asset uses manual pricing
-            if (asset.useManualPrice && asset.manualPrice) {
-                setManualCurrentPrice(asset.manualPrice.toString());
-                if (isUSD) {
-                    setManualCurrentPriceUSD(asset.manualPrice.toString());
-                    setManualCurrentPriceIDR(exchangeRate ? (asset.manualPrice * exchangeRate).toString() : '0');
-                } else {
-                    setManualCurrentPriceIDR(asset.manualPrice.toString());
-                    setManualCurrentPriceUSD(exchangeRate ? (asset.manualPrice / exchangeRate).toString() : '0');
-                }
-            } else {
-                setManualCurrentPrice('');
-                setManualCurrentPriceIDR('');
-                setManualCurrentPriceUSD('');
-            }
-            setNote(asset.note || '');
+        } else {
+            setManualCurrentPrice('');
+            setManualCurrentPriceIDR('');
+            setManualCurrentPriceUSD('');
         }
     }, [asset, isOpen, type, exchangeRate]);
 
@@ -452,10 +457,4 @@ export default function EditAssetModal({ isOpen, onClose, asset, onSave, type, e
             </div>
         </Modal>
     );
-}
-
-function formatNumberForDisplay(value, currency) {
-    if (value === undefined || value === null) return '0';
-    if (currency === 'USD') return formatUSD(value);
-    return formatIDR(value);
 }

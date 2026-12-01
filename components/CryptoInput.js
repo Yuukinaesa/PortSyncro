@@ -121,7 +121,7 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
       }
       if (controller.signal.aborted || !isMountedRef.current) return;
 
-      let manualAvgPrice = 0;
+      let manualAvgPrice = null;
       if (avgPrice && String(avgPrice).trim() !== '') {
         const parsedAvg = parseFinitePositive(avgPrice, { preferDecimalDot: true, allowZero: true });
         if (parsedAvg === null) {
@@ -131,12 +131,14 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
       }
 
       // If avgPriceIDR is provided and valid, calculate manualAvgPrice (USD)
-      if (!manualAvgPrice && avgPriceIDR && String(avgPriceIDR).trim() !== '' && exchangeRate && exchangeRate > 0) {
+      if (manualAvgPrice === null && avgPriceIDR && String(avgPriceIDR).trim() !== '' && exchangeRate && exchangeRate > 0) {
         const idrPrice = parseFinitePositive(avgPriceIDR, { allowZero: true });
         if (idrPrice === null) {
           throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
         }
-        if (idrPrice > 0) {
+        if (idrPrice === 0) {
+          manualAvgPrice = 0;
+        } else {
           const usdFromIdr = idrPrice / exchangeRate;
           if (!Number.isFinite(usdFromIdr) || usdFromIdr > MAX_FINITE_AMOUNT) {
             throw new Error(t('invalidValue') || 'Harga beli rata-rata tidak valid');
@@ -161,7 +163,7 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
           price = manualCurr;
           isManualAsset = true;
           secureLogger.log('Using manual CURRENT price for crypto:', price);
-        } else if (manualAvgPrice > 0) {
+        } else if (manualAvgPrice !== null && manualAvgPrice > 0) {
           price = manualAvgPrice; // Use manual price as current price
           isManualAsset = true;
           secureLogger.log('Using manual AVG price for crypto:', price);
@@ -171,12 +173,12 @@ export default function CryptoInput({ onAdd, onComplete, exchangeRate }) {
         }
       }
 
-      // Create crypto object with current price
+      // Create crypto object with current price (preserve explicit 0 cost-basis)
       const crypto = {
         symbol: normalizedSymbol,
         amount: amountValue,
         price: price, // Current Price
-        avgPrice: manualAvgPrice || price, // Avg Price (Cost Basis)
+        avgPrice: manualAvgPrice !== null ? manualAvgPrice : price, // Avg Price (Cost Basis)
         currentPrice: price,
         currency: 'USD',
         type: 'crypto',
