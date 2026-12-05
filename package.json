@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "Portfolio management app with demo account support. Set NEXT_PUBLIC_DEMO_EMAIL and NEXT_PUBLIC_DEMO_PASSWORD for demo login feature.",
+  "engines": {
+    "node": "26.x"
+  },
   "scripts": {
     "dev": "next dev --webpack",
     "build": "next build --webpack",
