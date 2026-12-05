@@ -125,13 +125,15 @@ export function proxy(request) {
 
   // Generate per-request CSPRNG CSP nonce and forward to SSR Document
   const nonce = btoa(crypto.randomUUID());
+  const cspValue = buildCsp(nonce);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-nonce', nonce);
+  requestHeaders.set('Content-Security-Policy', cspValue);
 
   // Security headers + nonce-enforced CSP (no 'unsafe-inline' in production script-src)
   const response = applySecurityHeaders(
     NextResponse.next({ request: { headers: requestHeaders } }),
-    buildCsp(nonce),
+    cspValue,
     { isApi: pathname.startsWith('/api/') }
   );
 

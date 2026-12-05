@@ -12,7 +12,7 @@ const testCases = [
     { input: 0.00000001, expected: '0,00000001' },
     { input: 100.5, expected: '100,5' },
     { input: 1234.5678, expected: '1.234,5678' }, // ID locale uses dot for thousands
-    { input: 0.000000005, expected: '0' }, // Below 8 decimals might round to 0 or very small
+    { input: 0.000000005, expected: '0,00000001' }, // Rounded to the formatter's eight-decimal precision
 ];
 
 let failed = 0;
@@ -22,18 +22,11 @@ testCases.forEach(({ input, expected }) => {
     // Normalize result (Intl might use non-breaking space)
     const normalizedResult = result.replace(/\u00A0/g, ' ');
 
-    if (normalizedResult === expected) {
-        console.log(`PASS: ${input} -> ${normalizedResult}`);
+    if (normalizedResult !== expected) {
+        console.error(`FAIL: ${input} -> ${normalizedResult} (Expected: ${expected})`);
+        failed++;
     } else {
-        // Intl formatting might differ slightly based on Node version (e.g. whitespace), 
-        // so we'll be lenient on thousands separators if the decimals match.
-        console.log(`CHECK: ${input} -> ${normalizedResult} (Expected: ${expected})`);
-
-        // Strict check for decimals
-        if (input < 1 && !result.includes(',')) {
-            console.error("FAIL: Small number lost decimal precision!");
-            failed++;
-        }
+        console.log(`PASS: ${input} -> ${normalizedResult}`);
     }
 });
 

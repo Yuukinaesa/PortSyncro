@@ -43,6 +43,6 @@ if (failed) {
   console.error('❌ SECURITY CHECKS FAILED! Please remediate the reported security issues.');
   process.exit(1);
 } else {
-  console.log('🎉 ALL SECURITY CHECKS PASSED — APPLICATION IS HARDENED & SECURE.');
+  console.log('✅ All configured security checks passed. This result does not certify the application as vulnerability-free.');
   console.log('================================================================\n');
 }

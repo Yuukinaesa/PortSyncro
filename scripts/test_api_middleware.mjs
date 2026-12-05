@@ -502,14 +502,21 @@ async function runTests() {
         const prevProj = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
         const prevEnc = process.env.ENCRYPTION_KEY;
         const prevNodeEnv = process.env.NODE_ENV;
+        const prevAdminEmail = process.env.FIREBASE_CLIENT_EMAIL;
+        const prevAdminKey = process.env.FIREBASE_PRIVATE_KEY;
         const nowSec = Math.floor(Date.now() / 1000);
         const kid = `session-kid-${nowSec}`;
 
         process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = 'portfolio-94057';
         process.env.ENCRYPTION_KEY = '12345678901234567890123456789012';
         process.env.NODE_ENV = 'production';
+        process.env.FIREBASE_CLIENT_EMAIL = 'session-test@portsyncro.invalid';
+        process.env.FIREBASE_PRIVATE_KEY = privateKey;
 
-        global.fetch = async (url) => {
+        const firestoreDocs = new Map();
+        let updateSequence = 0;
+        const newUpdateTime = () => `2026-12-06T00:00:${String(++updateSequence).padStart(2, '0')}.000000Z`;
+        global.fetch = async (url, options = {}) => {
             if (url.includes('securetoken@system.gserviceaccount.com')) {
                 return {
                     ok: true,
@@ -517,7 +524,36 @@ async function runTests() {
                     json: async () => ({ [kid]: publicKey })
                 };
             }
-            return { ok: false };
+            if (url.includes('oauth2.googleapis.com/token')) {
+                return { ok: true, status: 200, json: async () => ({ access_token: 'session-test-admin-token', expires_in: 3600 }) };
+            }
+            if (url.includes(':runQuery')) {
+                return { ok: true, status: 200, json: async () => [] };
+            }
+            const documentMatch = url.match(/\/documents\/(users|auth_sessions)\/([^?]+)/);
+            if (documentMatch) {
+                const [, collection, id] = documentMatch;
+                const path = `${collection}/${decodeURIComponent(id)}`;
+                if (options.method === 'PATCH') {
+                    const requestUrl = new URL(url);
+                    const previous = firestoreDocs.get(path);
+                    if (requestUrl.searchParams.has('currentDocument.updateTime') && requestUrl.searchParams.get('currentDocument.updateTime') !== previous?.updateTime) {
+                        return { ok: false, status: 412, text: async () => 'FAILED_PRECONDITION' };
+                    }
+                    const incomingFields = JSON.parse(options.body).fields || {};
+                    firestoreDocs.set(path, {
+                        fields: requestUrl.searchParams.has('updateMask.fieldPaths')
+                            ? { ...(previous?.fields || {}), ...incomingFields }
+                            : incomingFields,
+                        updateTime: newUpdateTime()
+                    });
+                    return { ok: true, status: 200, json: async () => ({ updateTime: firestoreDocs.get(path).updateTime }) };
+                }
+                const document = firestoreDocs.get(path);
+                if (!document) return { ok: false, status: 404, json: async () => ({}) };
+                return { ok: true, status: 200, json: async () => document };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
         };
 
         try {
@@ -662,6 +698,10 @@ async function runTests() {
             else process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = prevProj;
             if (prevEnc === undefined) delete process.env.ENCRYPTION_KEY;
             else process.env.ENCRYPTION_KEY = prevEnc;
+            if (prevAdminEmail === undefined) delete process.env.FIREBASE_CLIENT_EMAIL;
+            else process.env.FIREBASE_CLIENT_EMAIL = prevAdminEmail;
+            if (prevAdminKey === undefined) delete process.env.FIREBASE_PRIVATE_KEY;
+            else process.env.FIREBASE_PRIVATE_KEY = prevAdminKey;
         }
     }
 

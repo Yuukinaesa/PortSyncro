@@ -11,6 +11,8 @@ const scripts = [
     { name: 'Environment Verify', file: 'audit_test_verify_env.js' },
     { name: 'Encryption Key Format', file: 'test_encryption_key.mjs' },
     { name: 'Fresh Session Revocation', file: 'test_session_revocation_fresh.mjs' },
+    { name: 'Session Rotation CAS', file: 'test_session_rotation_cas.mjs' },
+    { name: 'Firestore Auth Fail-Closed', file: 'test_firestore_auth_fail_closed.mjs' },
     { name: 'Logic & Calculation', file: 'audit_logic_test.js' },
     { name: 'Precision Tests', file: 'test-precision.mjs' },
     { name: 'CSV Logic Test', file: 'test-csv.js' },

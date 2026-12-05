@@ -7,14 +7,23 @@ export default function handler(req, res) {
         return;
     }
 
-    const criticalEnvVars = [
-        'ENCRYPTION_KEY',
+    const encryptionKey = process.env.ENCRYPTION_KEY || '';
+    const hasValidEncryptionKey =
+        encryptionKey.length === 32 ||
+        (encryptionKey.length === 64 && /^[0-9a-f]{64}$/i.test(encryptionKey));
+    const privateKey = process.env.FIREBASE_PRIVATE_KEY || '';
+    const hasFirebaseAdminCredentials = Boolean(
+        process.env.FIREBASE_CLIENT_EMAIL &&
+        /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKey) &&
+        /-----END [A-Z ]*PRIVATE KEY-----/.test(privateKey)
+    );
+    const isHealthy = hasValidEncryptionKey && hasFirebaseAdminCredentials && [
         'NEXT_PUBLIC_FIREBASE_API_KEY',
         'NEXT_PUBLIC_FIREBASE_PROJECT_ID'
-    ];
-    const isHealthy = criticalEnvVars.every(key => Boolean(process.env[key]));
+    ].every(key => Boolean(process.env[key]));
     const statusCode = isHealthy ? 200 : 503;
 
+    res.setHeader('Cache-Control', 'no-store');
     if (req.method === 'HEAD') {
         res.status(statusCode).end();
         return;

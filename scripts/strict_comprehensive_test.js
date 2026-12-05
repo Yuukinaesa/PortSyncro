@@ -1,4 +1,5 @@
 const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
 const path = require('path');
 const net = require('net');
 
@@ -133,10 +134,24 @@ async function main() {
 
     log(`Starting Production Server on port ${TEST_PORT}...`);
     const nextCliPath = path.join(PROJECT_ROOT, 'node_modules', 'next', 'dist', 'bin', 'next');
+    const testAdminPrivateKey = crypto.generateKeyPairSync('rsa', {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+        publicKeyEncoding: { type: 'spki', format: 'pem' }
+    }).privateKey;
+    // Supply disposable credentials so the production-mode readiness smoke check
+    // does not depend on developers' private Firebase service-account secrets.
+    const testServerEnv = {
+        ...process.env,
+        FIREBASE_CLIENT_EMAIL: 'strict-test@portsyncro.invalid',
+        FIREBASE_PRIVATE_KEY: testAdminPrivateKey,
+        ENCRYPTION_KEY: 'a'.repeat(64)
+    };
     const serverProc = spawn(process.execPath, [nextCliPath, 'start', '-p', TEST_PORT.toString()], {
         cwd: PROJECT_ROOT,
         stdio: ['ignore', 'ignore', 'inherit'],
-        shell: false
+        shell: false,
+        env: testServerEnv
     });
 
     let serverStarted = false;

@@ -11,15 +11,34 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function changesServerManagedUserFields() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'sessionsInvalidatedAt',
+        'telegramChatId',
+        'telegramGroupChatId',
+        'telegramLinkedGroups',
+        'telegramUsername',
+        'telegramLinkedAt'
+      ]);
+    }
+
     // Users collection rules
     match /users/{userId} {
       // Allow create if user is authenticated and creating their own document
       // Allow read/update/delete only if user is owner
-      allow create: if isAuthenticated() && request.auth.uid == userId;
-      allow read, update, delete: if isOwner(userId);
+      allow create: if isOwner(userId) && !request.resource.data.keys().hasAny([
+        'sessionsInvalidatedAt',
+        'telegramChatId',
+        'telegramGroupChatId',
+        'telegramLinkedGroups',
+        'telegramUsername',
+        'telegramLinkedAt'
+      ]);
+      allow read, delete: if isOwner(userId);
+      allow update: if isOwner(userId) && !changesServerManagedUserFields();
 
-      // Subcollections rules (transactions, assets, etc.)
-      match /{document=**} {
+      // Subcollections (require a child segment so this wildcard cannot grant access to the user root doc)
+      match /{collection}/{document=**} {
         allow read, write: if isOwner(userId);
       }
     }

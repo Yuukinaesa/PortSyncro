@@ -205,6 +205,9 @@ runTest('CSV Export Safety (No #NAME? on Negative IDR)', () => {
     assert.strictEqual(escapeCsvCell('-19.55%'), '"-19.55%"');
     assert.strictEqual(escapeCsvCell('=CMD|calc'), '"\'=CMD|calc"');
     assert.strictEqual(escapeCsvCell('-Rp.1.764.000'), '"\'-Rp.1.764.000"');
+    assert.strictEqual(escapeCsvCell('  =1+1'), '"\'  =1+1"');
+    assert.strictEqual(escapeCsvCell('\t=HYPERLINK("https://example.com")'), '"\'\t=HYPERLINK(""https://example.com"")"');
+    assert.strictEqual(escapeCsvCell('\uFEFF=1+1'), '"\'\uFEFF=1+1"');
 });
 
 // 14. Decimal Preservation & Dust Cost-Basis Guard
