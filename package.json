@@ -67,5 +67,11 @@
     "fast-xml-parser": "^5.12.1",
     "postcss-selector-parser": "^7.2.1",
     "uuid": "^11.1.1"
+  },
+  "allowScripts": {
+    "@firebase/util@1.15.3": true,
+    "protobufjs@7.6.6": true,
+    "snyk@1.1309.0": true,
+    "unrs-resolver@1.11.1": true
   }
 }
