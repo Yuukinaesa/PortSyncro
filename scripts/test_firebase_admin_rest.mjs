@@ -95,6 +95,7 @@ console.log('🧪 RUNNING FIRESTORE REST CLIENT UNIT TESTS...\n');
 
   let commitPayloads = [];
   let createCalls = 0;
+  const maliciousFields = JSON.parse('{"profile":{"mapValue":{"fields":{"__proto__":{"mapValue":{"fields":{"polluted":{"booleanValue":true}}}},"safe":{"stringValue":"ok"}}}}}');
 
   global.fetch = async (url, opts = {}) => {
     if (url.includes('oauth2.googleapis.com/token')) {
@@ -118,6 +119,9 @@ console.log('🧪 RUNNING FIRESTORE REST CLIENT UNIT TESTS...\n');
       commitPayloads.push(parsed);
       return { ok: true, status: 200, json: async () => ({ writeResults: parsed.writes.map(() => ({})) }) };
     }
+    if (url.includes('/documents/users/smuggled')) {
+      return { ok: true, status: 200, json: async () => ({ fields: maliciousFields }) };
+    }
     if (url.includes('identitytoolkit.googleapis.com')) {
       return { ok: true, json: async () => ({ users: [{ localId: 'uid_disabled', email: 'x@y.com', disabled: true }] }) };
     }
@@ -127,6 +131,23 @@ console.log('🧪 RUNNING FIRESTORE REST CLIENT UNIT TESTS...\n');
   try {
     const db = getAdminDb();
     assert(db, 'getAdminDb must initialize with service account env');
+
+    const invalidNumericBatch = db.batch();
+    assert.throws(
+      () => invalidNumericBatch.set(db.collection('users').doc('u1'), { portfolioValue: Number.NaN }),
+      /numeric values must be finite/,
+      'Non-finite financial values must fail before being serialized as zero'
+    );
+    assert.throws(
+      () => db.batch().set(db.collection('users').doc('u1'), { profile: JSON.parse('{"__proto__":{"admin":true}}') }),
+      /Firestore field key is unsafe/,
+      'Dangerous object keys must not enter Firestore write payloads'
+    );
+    const parsedMaliciousDoc = await db.collection('users').doc('smuggled').get();
+    const safeProfile = parsedMaliciousDoc.data().profile;
+    assert.strictEqual(Object.getPrototypeOf(safeProfile), Object.prototype, 'Firestore reads must not mutate object prototypes');
+    assert.strictEqual(safeProfile.polluted, undefined, 'Dangerous Firestore map keys must be discarded');
+    assert.strictEqual(safeProfile.safe, 'ok');
 
     const lockDoc = db.collection('telegram_updates').doc('999111');
     const c1 = await lockDoc.create({ updateId: 999111 });

@@ -1,4 +1,4 @@
-const { spawn, spawnSync, execSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const net = require('net');
 
@@ -38,12 +38,29 @@ function checkPortFree(port) {
 
 async function runCommand(command, args, cwd) {
     return new Promise((resolve, reject) => {
-        const proc = spawn(command, args, {
+        const childEnv = { ...process.env };
+        if (childEnv.NO_COLOR) delete childEnv.FORCE_COLOR;
+        else childEnv.FORCE_COLOR = 'true';
+        if (command !== 'node' && command !== 'npm') {
+            reject(new Error(`Unsupported test command: ${command}`));
+            return;
+        }
+        const npmCliPath = process.env.npm_execpath;
+        if (command === 'npm' && !npmCliPath) {
+            reject(new Error('npm_execpath is unavailable; run this suite through npm.'));
+            return;
+        }
+        let childArgs = command === 'npm' ? [npmCliPath, ...args] : args;
+        if (command === 'node' && args[0] === 'scripts/test-precision.mjs') {
+            childArgs = ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', ...childArgs];
+        }
+        const proc = spawn(process.execPath, childArgs, {
             cwd: cwd || PROJECT_ROOT,
             stdio: 'inherit',
-            shell: true,
-            env: { ...process.env, FORCE_COLOR: 'true' }
+            shell: false,
+            env: childEnv
         });
+        proc.on('error', reject);
         proc.on('close', (code) => {
             if (code === 0) resolve();
             else reject(new Error(`Command failed with code ${code}`));
@@ -115,17 +132,15 @@ async function main() {
     }
 
     log(`Starting Production Server on port ${TEST_PORT}...`);
-    const serverProc = spawn('npx', ['next', 'start', '-p', TEST_PORT.toString()], {
+    const nextCliPath = path.join(PROJECT_ROOT, 'node_modules', 'next', 'dist', 'bin', 'next');
+    const serverProc = spawn(process.execPath, [nextCliPath, 'start', '-p', TEST_PORT.toString()], {
         cwd: PROJECT_ROOT,
-        stdio: 'pipe', // Hide output unless debug needed, or pipe to verify startup?
-        // Let's pipe stdout to check for startup message, but ignore generic logs
-        shell: true
+        stdio: ['ignore', 'ignore', 'inherit'],
+        shell: false
     });
 
-    // Pipe server error to console so we see if it crashes
-    serverProc.stderr.on('data', d => process.stderr.write(d));
-
     let serverStarted = false;
+    let integrationFailure = null;
     try {
         // Wait for health check
         serverStarted = await waitForServer(`${TARGET_URL}/api/health`);
@@ -135,10 +150,13 @@ async function main() {
 
         // Run Integration Script
         log('Running integration_test.js...');
+        const integrationEnv = { ...process.env, PORT: TEST_PORT.toString() };
+        if (integrationEnv.NO_COLOR) delete integrationEnv.FORCE_COLOR;
+        else integrationEnv.FORCE_COLOR = 'true';
         const testResult = spawnSync('node', ['scripts/integration_test.js'], {
             cwd: PROJECT_ROOT,
             stdio: 'inherit',
-            env: { ...process.env, PORT: TEST_PORT.toString(), FORCE_COLOR: 'true' }
+            env: integrationEnv
         });
 
         if (testResult.status !== 0) {
@@ -149,18 +167,25 @@ async function main() {
 
     } catch (e) {
         log(`❌ E2E Testing Failed: ${e.message}`, COLORS.red);
-        if (serverProc) process.kill(serverProc.pid); // Windows regex kill might be needed
-        // On windows spawning npx might create subshells.
-        try { execSync(`taskkill /pid ${serverProc.pid} /T /F`); } catch (err) { }
-        process.exit(1);
+        integrationFailure = e;
     } finally {
         log('Stopping Test Server...');
-        if (serverProc) {
-            serverProc.kill();
-            // Ensure windows tree kill
-            try { execSync(`taskkill /pid ${serverProc.pid} /T /F`); } catch (err) { }
+        if (serverProc && serverProc.exitCode === null) {
+            await new Promise((resolve) => {
+                const timeout = setTimeout(() => {
+                    if (serverProc.exitCode === null) serverProc.kill('SIGKILL');
+                    resolve();
+                }, 5000);
+                serverProc.once('exit', () => {
+                    clearTimeout(timeout);
+                    resolve();
+                });
+                serverProc.kill();
+            });
         }
     }
+
+    if (integrationFailure) process.exit(1);
 
     divider('Final Verification');
     log('🎉 CONGRATULATIONS! The system has passed the STRICT COMPREHENSIVE SUITE.', COLORS.green);

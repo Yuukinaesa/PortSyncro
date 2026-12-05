@@ -53,10 +53,10 @@ if (!key) {
 
     if (key.length === 32) {
         console.log('✅ ENCRYPTION_KEY is valid (32 characters / bytes)');
-    } else if (key.length === 64) {
+    } else if (key.length === 64 && /^[0-9a-f]{64}$/i.test(key)) {
         console.log('✅ ENCRYPTION_KEY is valid (64 characters hex string -> 32 bytes)');
     } else {
-        console.error(`❌ CRITICAL: ENCRYPTION_KEY length is ${key.length}, expected 32 (raw) or 64 (hex)!`);
+        console.error(`❌ CRITICAL: ENCRYPTION_KEY length/format is invalid (${key.length} characters); expected 32 raw characters or 64 hexadecimal characters.`);
         process.exit(1);
     }
 }

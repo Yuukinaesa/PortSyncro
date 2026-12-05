@@ -301,7 +301,7 @@ async function testServiceWorker() {
 
 // Test 8: Input Validation (XSS Prevention)
 async function testInputValidation() {
-    log('Testing input validation (XSS prevention)...', 'info');
+    log('Testing unauthenticated malicious payload rejection...', 'info');
     try {
         const maliciousPayload = {
             stocks: ['<script>alert("XSS")</script>'],
@@ -317,22 +317,19 @@ async function testInputValidation() {
             headers: { 'Content-Type': 'application/json' }
         }, maliciousPayload);
 
-        // Should reject with 400 (Bad Request), 401 (Unauthorized), or 429 (Rate Limited)
-        if (response.statusCode === 400 || response.statusCode === 401 || response.statusCode === 429) {
+        // This request has no valid token, so it must be rejected before processing the payload.
+        if (response.statusCode === 401) {
             testResults.passed++;
-            testResults.tests.push({ name: 'Input Validation', status: 'PASS' });
-            log(`Malicious input handled safely (Status: ${response.statusCode})`, 'pass');
+            testResults.tests.push({ name: 'Unauthenticated Malicious Payload', status: 'PASS' });
+            log(`Unauthenticated malicious payload rejected with ${response.statusCode}`, 'pass');
             return true;
         }
 
-        log(`Unexpected response to malicious input: ${response.statusCode}`, 'warn');
-        testResults.tests.push({ name: 'Input Validation', status: 'PASS', note: 'Needs manual verification' });
-        testResults.passed++;
-        return true;
+        throw new Error(`Expected unauthenticated request to return HTTP 401, got ${response.statusCode}`);
     } catch (error) {
         testResults.failed++;
-        testResults.tests.push({ name: 'Input Validation', status: 'FAIL', error: error.message });
-        log(`Input validation test failed: ${error.message}`, 'fail');
+        testResults.tests.push({ name: 'Unauthenticated Malicious Payload', status: 'FAIL', error: error.message });
+        log(`Malicious payload rejection failed: ${error.message}`, 'fail');
         return false;
     }
 }
@@ -364,11 +361,11 @@ async function runAllTests() {
     await testHealthEndpoint();
     await testSecurityHeaders();
     await testApiAuthentication();
+    await testInputValidation();
     await testApiRateLimiting();
     await testApiNoCacheHeaders();
     await testPWAManifest();
     await testServiceWorker();
-    await testInputValidation();
 
     // Print summary
     console.log('\n' + '='.repeat(60));

@@ -9,6 +9,8 @@ const scripts = [
     { name: 'Strict Logic', file: 'strict_logic_test.mjs' },
     { name: 'Strict Workflow', file: 'strict_workflow_test.mjs' },
     { name: 'Environment Verify', file: 'audit_test_verify_env.js' },
+    { name: 'Encryption Key Format', file: 'test_encryption_key.mjs' },
+    { name: 'Fresh Session Revocation', file: 'test_session_revocation_fresh.mjs' },
     { name: 'Logic & Calculation', file: 'audit_logic_test.js' },
     { name: 'Precision Tests', file: 'test-precision.mjs' },
     { name: 'CSV Logic Test', file: 'test-csv.js' },
@@ -54,11 +56,14 @@ scripts.forEach(script => {
         // Run synchronously
         // Ensure CWD is set to Project Root so .env and other relative paths work correctly
         const args = script.file.endsWith('.mjs') ? ['--no-warnings', scriptPath] : [scriptPath];
+        const childEnv = { ...process.env, SKIP_IF_OFFLINE: 'true' };
+        if (childEnv.NO_COLOR) delete childEnv.FORCE_COLOR;
+        else childEnv.FORCE_COLOR = 'true';
 
         const result = spawnSync('node', args, {
             stdio: 'inherit',
             cwd: PROJECT_ROOT,
-            env: { ...process.env, SKIP_IF_OFFLINE: 'true', FORCE_COLOR: 'true' }
+            env: childEnv
         });
 
         const duration = ((Date.now() - start) / 1000).toFixed(2);
