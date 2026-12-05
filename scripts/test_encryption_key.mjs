@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 
-const hexKey = '0123456789abcdef'.repeat(4);
+const hexKey = crypto.randomBytes(32).toString('hex');
 const payload = { purpose: 'encryption-regression', uid: 'test-user', generation: 7 };
 process.env.ENCRYPTION_KEY = hexKey;
 
