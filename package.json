@@ -66,7 +66,13 @@
     "fast-uri": "^4.2.3",
     "fast-xml-parser": "^5.12.1",
     "postcss-selector-parser": "^7.2.1",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "workbox-build": {
+      "source-map": "0.8.0"
+    },
+    "magic-string": {
+      "sourcemap-codec": "npm:@jridgewell/sourcemap-codec@^1.6.0"
+    }
   },
   "allowScripts": {
     "@firebase/util@1.15.3": true,
