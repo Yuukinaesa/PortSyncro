@@ -119,7 +119,7 @@ function auditValidation() {
 async function auditHeaders() {
     console.log('\n--- 🌐 3. Security Headers Audit (Middleware) ---');
     try {
-        const res = await fetch(BASE_URL, { signal: AbortSignal.timeout(2000) });
+        const res = await fetch(BASE_URL, { signal: AbortSignal.timeout(10000) });
         const headers = Object.fromEntries(res.headers.entries());
 
         // Check X-Frame-Options
@@ -162,7 +162,7 @@ async function auditApi() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ stocks: [] }),
-            signal: AbortSignal.timeout(2000)
+            signal: AbortSignal.timeout(10000)
         });
         log(`API Response Status: ${res.status}`, res.status === 200 || res.status === 400 || res.status === 401 || res.status === 429 ? 'pass' : 'fail');
 
