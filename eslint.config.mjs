@@ -1,4 +1,6 @@
-import nextConfig from "eslint-config-next/core-web-vitals";
+import nextPlugin from "@next/eslint-plugin-next";
+import globals from "globals";
+import reactHooks from "eslint-plugin-react-hooks";
 import pluginSecurity from "eslint-plugin-security";
 
 export default [
@@ -13,8 +15,21 @@ export default [
       "scripts/**"
     ]
   },
+  {
+    languageOptions: {
+      parserOptions: {
+        ecmaFeatures: { jsx: true }
+      },
+      globals: {
+        ...globals.browser,
+        ...globals.node,
+        ...globals.serviceworker
+      }
+    }
+  },
+  reactHooks.configs.flat.recommended,
   pluginSecurity.configs.recommended,
-  ...nextConfig,
+  nextPlugin.configs["core-web-vitals"],
   {
     rules: {
       "no-undef": "error",
@@ -23,7 +38,6 @@ export default [
       "no-constant-condition": "error",
       "no-empty": ["error", { "allowEmptyCatch": false }],
       "react-hooks/set-state-in-effect": "off",
-      "import/no-anonymous-default-export": "off",
       "security/detect-object-injection": "off"
     }
   }
