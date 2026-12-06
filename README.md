@@ -41,7 +41,7 @@ PortSyncro bridges the gap between smart diversification and manageable portfoli
 ## Security & Reliability
 
 - **Firebase Authentication** with secure session management
-- **AES-256-CBC encryption** for sensitive data
+- **AES-256-GCM authenticated encryption** for server-side session data
 - **Protected routes** with automatic redirects
 - **Input validation & sanitization** for XSS protection
 - **Rate limiting** (30 requests/minute per user/IP)

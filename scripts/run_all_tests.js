@@ -18,6 +18,7 @@ const scripts = [
     { name: 'CSV Logic Test', file: 'test-csv.js' },
     { name: 'UI Metrics & I18N', file: 'test_ui_metrics_guide.mjs' },
     { name: 'Telegram Endpoints', file: 'test_telegram_endpoints.mjs' },
+    { name: 'Telegram Update Claim Fail-Closed', file: 'test_telegram_update_claim_fail_closed.mjs' },
     { name: 'Firestore REST Client', file: 'test_firebase_admin_rest.mjs' },
     { name: 'Adversarial Security', file: 'adversarial_security_test.mjs' },
     { name: 'Debug Gold Logic', file: 'debug_harga_emas_2.js' },

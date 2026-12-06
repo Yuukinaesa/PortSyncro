@@ -31,6 +31,7 @@ console.log('🤖 RUNNING TELEGRAM BOT & CRON ENDPOINT TESTS...\n');
   assert(content.includes('isProduction && !webhookSecret') && content.includes('timingSafeCompare(requestSecret, webhookSecret)'), 'POST /api/telegram must fail closed on missing/invalid secret token in production');
   assert(content.includes('authFailureLimiter.isBlocked(clientIp)'), 'telegram.js must throttle repeated failed authentication attempts');
   assert(!content.includes('Proceeding in permissive mode'), 'POST /api/telegram must reject missing secret token when TELEGRAM_WEBHOOK_SECRET is configured');
+  assert(content.includes("error?.code === 'TELEGRAM_UPDATE_CLAIM_UNAVAILABLE'") && content.includes('res.status(503)'), 'telegram.js must ask Telegram to retry when the durable update claim is unavailable');
 
   console.log('✅ 1. pages/api/telegram.js GET diagnostics, security pinning, and 1-click setup verified.');
 }

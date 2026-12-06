@@ -332,6 +332,10 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
 
   } catch (error) {
+    if (error?.code === 'TELEGRAM_UPDATE_CLAIM_UNAVAILABLE') {
+      res.setHeader('Retry-After', '5');
+      return res.status(503).json({ ok: false, error: 'Webhook temporarily unavailable' });
+    }
     secureLogger.error('[Telegram Webhook] Error processing update:', error);
     
     // Respond 200 to prevent Telegram from continually retrying on unhandled errors
