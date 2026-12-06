@@ -330,6 +330,59 @@ runTest('PortfolioStateManager Reset & Concurrent Init Safety', () => {
     assert.strictEqual(portfolioStateManager.getState().isInitialized, false);
 });
 
+// 19. Shared portfolio state must not cross account boundaries or accept stale snapshots.
+runTest('PortfolioStateManager User Switch Isolation', () => {
+    portfolioStateManager.setOwnerUid('uid-portfolio-a');
+    portfolioStateManager.updateTransactions([
+        {
+            id: 'tx_user_a',
+            type: 'buy',
+            assetType: 'stock',
+            ticker: 'BBCA',
+            amount: 100,
+            price: 9000,
+            market: 'IDX',
+            timestamp: '2026-12-06T00:00:00.000Z'
+        }
+    ], 'uid-portfolio-a');
+    assert.strictEqual(portfolioStateManager.getState().transactions.length, 1);
+
+    portfolioStateManager.setOwnerUid('uid-portfolio-b');
+    assert.strictEqual(portfolioStateManager.getState().transactions.length, 0, 'switching owners must clear the previous portfolio immediately');
+    assert.strictEqual(portfolioStateManager.getState().assets.stocks.length, 0);
+
+    portfolioStateManager.updateTransactions([
+        {
+            id: 'tx_user_a',
+            type: 'buy',
+            assetType: 'stock',
+            ticker: 'BBCA',
+            amount: 100,
+            price: 9000,
+            market: 'IDX',
+            timestamp: '2026-12-06T00:00:00.000Z'
+        }
+    ], 'uid-portfolio-a');
+    assert.strictEqual(portfolioStateManager.getState().transactions.length, 0, 'a late snapshot from the previous owner must be ignored');
+
+    portfolioStateManager.updateTransactions([
+        {
+            id: 'tx_user_b',
+            type: 'buy',
+            assetType: 'stock',
+            ticker: 'TLKM',
+            amount: 200,
+            price: 3000,
+            market: 'IDX',
+            timestamp: '2026-12-06T00:00:01.000Z'
+        }
+    ], 'uid-portfolio-b');
+    assert.strictEqual(portfolioStateManager.getState().transactions[0].ticker, 'TLKM');
+
+    portfolioStateManager.setOwnerUid(null);
+    assert.strictEqual(portfolioStateManager.getState().transactions.length, 0, 'logout must clear the active portfolio');
+});
+
 if (failedTests === 0) {
     console.log('\n\x1b[32m🎉 ALL STRICT LOGIC TESTS PASSED\x1b[0m');
     process.exit(0);

@@ -430,6 +430,7 @@ export default function Home() {
     isInitialized,
     isLoading: portfolioLoading,
     initialize: initializePortfolio,
+    setOwnerUid: setPortfolioOwnerUid,
     updateTransactions,
     updatePrices,
     updateExchangeRate,
@@ -538,13 +539,15 @@ export default function Home() {
     const checkAuth = async () => {
       if (!authLoading) {
         if (!user) {
+          const portfolioOwnerChanged = setPortfolioOwnerUid(null);
           // Clean up portfolio state and initial fetch guards on logout
           initialRefreshDoneRef.current = false;
           initialPriceFetchDoneRef.current = false;
           lastSavedAssetsSignatureRef.current = '';
-          reset();
+          if (!portfolioOwnerChanged) reset();
           router.replace('/login');
         } else {
+          setPortfolioOwnerUid(user.uid);
           try {
             setLoading(true);
             const portfolio = await getUserPortfolio();
@@ -570,7 +573,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading, router, getUserPortfolio, initializePortfolio, reset]);
+  }, [user, authLoading, router, getUserPortfolio, initializePortfolio, setPortfolioOwnerUid, reset]);
 
   // Separate function for actual price fetching
   const performPriceFetchRef = useRef(null);
@@ -935,7 +938,7 @@ export default function Home() {
       });
 
       // Update portfolio state manager
-      updateTransactions(newTransactions);
+      updateTransactions(newTransactions, user.uid);
     }, (error) => {
       secureLogger.error('Error in transaction listener:', error);
     });
